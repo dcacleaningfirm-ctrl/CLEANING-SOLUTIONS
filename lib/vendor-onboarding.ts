@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { commercialOnboardingWorkspace as table } from "../db/schema.js";
+import { commercialOnboardingWorkspace as table, customers } from "../db/schema.js";
 import { loadInitialVendors } from "./vendor-onboarding-seed.js";
 
 type Actor = { id: number; name: string; role: string };
@@ -50,7 +50,39 @@ export async function vendorOnboarding(req: Request, actor: Actor) {
       draft.status=p.decision; draft.by=actor.name; draft.reviewerId=actor.id; draft.time=new Date().toISOString();
     } else return json({error:"This action requires James’s approval."},403);
   } else return json({error:"Unknown action"},400);
-  const updated = await db.update(table).set({revision:row.revision+1,vendors,drafts})
-    .where(and(eq(table.id,1),eq(table.revision,row.revision))).returning({id:table.id});
+  const updated = await db.transaction(async tx => {
+    const saved = await tx.update(table).set({revision:row.revision+1,vendors,drafts})
+      .where(and(eq(table.id,1),eq(table.revision,row.revision))).returning({id:table.id});
+    if (!saved.length || p.mode !== "vendor") return saved;
+    const vendor = vendors.find(v => v.id === text(data.id));
+    if (!vendor || vendor.stage !== "Approved") return saved;
+    const name = text(vendor.name).slice(0,120);
+    const normalize = (value: unknown) => text(value).toLowerCase().replace(/[^a-z0-9]/g,"");
+    const rows = await tx.select().from(customers).where(eq(customers.customerType,"business"));
+    const email = text(vendor.email).slice(0,160);
+    const phone = text(vendor.phone).slice(0,40);
+    const rep = text(vendor.contact).slice(0,120);
+    const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "";
+    const validPhone = /^\+?[\d().\s-]{7,40}$/.test(phone) ? phone : "";
+    const matches = rows.filter(a => normalize(a.name) === normalize(name) ||
+      (!!validEmail && [a.email,a.representativeEmail].some(e => e?.toLowerCase() === validEmail.toLowerCase())));
+    // A shared representative may cover multiple companies: never merge ambiguous accounts.
+    if (matches.length > 1 || (matches.length === 1 && normalize(matches[0].name) !== normalize(name))) return saved;
+    if (matches.length === 1) {
+      const existing = matches[0];
+      await tx.update(customers).set({
+        representativeName: existing.representativeName || rep || null,
+        representativeEmail: existing.representativeEmail || validEmail || null,
+        representativePhone: existing.representativePhone || validPhone || null,
+        email: existing.email || validEmail || null,
+        phone: existing.phone || validPhone || null
+      }).where(eq(customers.id,existing.id));
+    } else if (name && rep && (validEmail || validPhone)) {
+      await tx.insert(customers).values({name,customerType:"business",representativeName:rep,
+        representativeEmail:validEmail || null,representativePhone:validPhone || null,
+        email:validEmail || null,phone:validPhone || null,cloverSyncStatus:"pending"});
+    }
+    return saved;
+  });
   return updated.length ? view(row.revision+1) : json({error:"Another edit was saved first. Reload before saving."},409);
 }

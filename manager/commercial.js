@@ -38,7 +38,7 @@
         '<div class="card"><h2>Company account</h2><form id="commercial-account-form" class="commercial-form">' +
         '<label>Company name<input id="co-company" required maxlength="120"></label><label>Representative name<input id="co-rep" required maxlength="120"></label>' +
         '<label>Representative email<input id="co-email" type="email" maxlength="160"></label><label>Representative phone<input id="co-phone" type="tel" maxlength="40"></label>' +
-        '<button class="btn btn-primary">Save company</button></form><label>Edit company<select id="co-edit-account"></select></label><button type="button" id="co-load-account" class="btn btn-ghost">Load company for editing</button></div>' +
+        '<button class="btn btn-primary">Save company</button></form><label>Edit company<select id="co-edit-account"></select></label><button type="button" id="co-load-account" class="btn btn-ghost">Load company for editing</button> <button type="button" id="co-open-profile" class="btn btn-ghost">Open company profile</button><div id="co-profile"></div></div>' +
         '<div class="card"><h2>New vendor order</h2><form id="commercial-order-form" class="commercial-form">' +
         '<label>Company<select id="co-account" required></select></label><label>Vendor work order / PO<input id="co-reference" required maxlength="120"></label>' +
         '<label>Property / service address<input id="co-address" required maxlength="250"></label><label>Booked DCA job<select id="co-job"><option value="">Link after booking</option></select></label>' +
@@ -69,6 +69,19 @@
         get("co-email").value = a.representativeEmail || "";
         get("co-phone").value = a.representativePhone || "";
         notify("Edit the company and save changes.");
+      });
+      get("co-open-profile").addEventListener("click", async function () {
+        var id = Number(val("co-edit-account"));
+        if (!id) return notify("Select a company first.");
+        try {
+          var p = await request("accounts/" + id + "/profile");
+          var list = function (rows, render) { return rows.length ? "<ul>" + rows.map(function (r) { return "<li>" + render(r) + "</li>"; }).join("") + "</ul>" : "<p>None recorded.</p>"; };
+          get("co-profile").innerHTML = "<h2>" + esc(p.account.name) + "</h2><p>" + esc(p.account.representativeName || "") + " · " + esc(p.account.representativeEmail || "") + " · " + esc(p.account.representativePhone || "") + "</p>" +
+            "<h3>Work orders</h3>" + list(p.orders, function(o){return esc(o.reference) + " · " + esc(o.status) + " · " + dollars(o.quotedCents);}) +
+            "<h3>Bookings / jobs</h3>" + list(p.jobs, function(j){return "#" + j.id + " · " + esc(j.serviceType) + " · " + esc(j.status);}) +
+            "<h3>Invoices</h3>" + list(p.invoices, function(i){return "#" + i.id + " · " + esc(i.status) + " · " + esc(i.sentAt || i.createdAt);}) +
+            "<h3>Payments</h3>" + list(p.payments, function(m){return "#" + m.id + " · " + dollars(m.amountCents) + " · " + esc(m.status);});
+        } catch (e) { handleError(e); }
       });
       get("commercial-order-form").addEventListener("submit", addOrder);
       get("co-account").addEventListener("change", loadJobChoices);
