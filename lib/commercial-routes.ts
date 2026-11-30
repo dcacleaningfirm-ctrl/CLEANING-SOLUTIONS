@@ -58,6 +58,20 @@ export async function handleCommercial(req: Request, path: string, actor: { id: 
     const [account] = await db.insert(customers).values({ name: company, customerType: "business", representativeName, representativeEmail, representativePhone, email: representativeEmail, phone: representativePhone, cloverSyncStatus: "pending" }).returning();
     return json({ account }, 201);
   }
+  const profileMatch = path.match(/^accounts\/(\d+)\/profile$/);
+  if (profileMatch && method === "GET") {
+    const id = Number(profileMatch[1]);
+    const [account] = await db.select().from(customers).where(and(eq(customers.id,id),eq(customers.customerType,"business")));
+    if (!account) return json({error:"Business account not found"},404);
+    const orders = await db.select().from(vendorOrders).where(eq(vendorOrders.customerId,id)).orderBy(desc(vendorOrders.id));
+    const jobRows = await db.select().from(jobs).where(eq(jobs.customerId,id)).orderBy(desc(jobs.id));
+    const orderIds = orders.map(o=>o.id);
+    const jobIds = jobRows.map(j=>j.id);
+    const invoices = await db.select({id:commercialInvoices.id,orderId:commercialInvoices.orderId,jobId:commercialInvoices.jobId,status:commercialInvoices.status,createdAt:commercialInvoices.createdAt,sentAt:commercialInvoices.sentAt})
+      .from(commercialInvoices).where(sql`(${orderIds.length ? inArray(commercialInvoices.orderId,orderIds) : sql`false`} OR ${jobIds.length ? inArray(commercialInvoices.jobId,jobIds) : sql`false`})`).orderBy(desc(commercialInvoices.id));
+    const paymentRows = await db.select({id:payments.id,jobId:payments.jobId,amountCents:payments.amountCents,status:payments.status,createdAt:payments.createdAt}).from(payments).where(eq(payments.customerId,id)).orderBy(desc(payments.id));
+    return json({account,orders,jobs:jobRows,invoices,payments:paymentRows});
+  }
   const accountMatch = path.match(/^accounts\/(\d+)$/);
   if (accountMatch && method === "PATCH") {
     const id = Number(accountMatch[1]);
