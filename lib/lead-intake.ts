@@ -37,6 +37,7 @@ import { specificLeadSource } from "./lead-source.js";
 
 export const LEAD_SOURCES = [
   { value: "website", label: "Website" },
+  { value: "bbb", label: "BBB" },
   { value: "google_business", label: "Google Business Profile" },
   { value: "goodzer", label: "Goodzer" },
   { value: "nextdoor", label: "Nextdoor" },
@@ -490,6 +491,15 @@ const FORM_ADAPTERS: Record<
   string,
   (data: Record<string, unknown>, meta: { sourceRef?: string | null; submittedAt?: Date | null; formName?: string | null }) => DraftLead
 > = {
+  contact(data, meta) {
+    const source = text(data.utm_source, 80)?.toLowerCase() === "bbb" ? "bbb" : "website";
+    return {
+      ...genericAdapter({ name: data.name, email: data.email, phone: data.phone,
+        service: data.service, notes: data.message, campaign: data.utm_campaign }, { ...meta, source }),
+      formName: "contact",
+      raw: data
+    };
+  },
   "quick-estimate": quickEstimateAdapter
 };
 
