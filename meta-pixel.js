@@ -36,6 +36,14 @@
 
   var attribution = readAttribution();
 
+  // Covers native submissions and the shared estimate form's FormData serializer.
+  document.addEventListener("formdata", function (event) {
+    if (event.target.name !== "quick-estimate") return;
+    ["utm_source", "utm_campaign"].forEach(function (key) {
+      if (attribution[key]) event.formData.set(key, attribution[key]);
+    });
+  }, true);
+
   // ------------------------------------------------------------------ Meta
   (function (f, b, e, v, n, t, s) {
     if (f.fbq) return;

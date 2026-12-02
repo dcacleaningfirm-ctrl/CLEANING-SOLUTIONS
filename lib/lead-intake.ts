@@ -375,10 +375,10 @@ export function quickEstimateAdapter(
     .join("\n");
 
   return {
-    source: "website",
+    source: text(data.utm_source, 80)?.toLowerCase() === "bbb" ? "bbb" : "website",
     sourceRef: meta.sourceRef || null,
     formName: meta.formName || "quick-estimate",
-    campaign: "Website Special",
+    campaign: text(data.utm_campaign, 120) || "Website Special",
     status: "new",
 
     customerName: name || null,
