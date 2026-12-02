@@ -380,6 +380,8 @@
             <p>Fill out the form and we will get back to you as soon as we can, usually the same business day.</p>
             <form name="contact" method="POST" data-netlify="true" id="contact-form" class="estimate-form">
               <input type="hidden" name="form-name" value="contact">
+              <input type="hidden" name="utm_source">
+              <input type="hidden" name="utm_campaign">
               <div class="field">
                 <label for="contact-name">Full name</label>
                 <input type="text" id="contact-name" name="name" required autocomplete="name" placeholder="Your name">
@@ -508,6 +510,12 @@
       if (btn) { btn.disabled = true; btn.innerText = 'Sending…'; }
       var serviceEl = document.getElementById('contact-service');
       var service = serviceEl ? serviceEl.value : '';
+      var params = new URLSearchParams(window.location.search);
+      var saved = {};
+      try { saved = JSON.parse(sessionStorage.getItem('dca-marketing-attribution')) || {}; } catch (error) {}
+      ['utm_source', 'utm_campaign'].forEach(function (key) {
+        form.elements.namedItem(key).value = (params.get(key) || String(saved[key] || '')).slice(0, 120);
+      });
       fetch('/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
