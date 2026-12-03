@@ -72,13 +72,20 @@ export const ROLE_OWNER = "owner";
 export const ROLE_MANAGEMENT_SPECIALIST = "management_specialist";
 export const ROLE_FIELD_TECHNICIAN = "field_technician";
 
+const SPECIALTY_ROLES: Record<string, string> = {
+  hvac_tech: "HVAC Tech",
+  mold_remediation_specialist: "Mold Remediation Specialist",
+  carpet_air_duct_tech: "Carpet Cleaning / Air Duct Tech"
+};
+
 export const CREW_ROLES = [
   "owner",
   "manager",
   "admin",
   ROLE_MANAGEMENT_SPECIALIST,
   "technician",
-  ROLE_FIELD_TECHNICIAN
+  ROLE_FIELD_TECHNICIAN,
+  ...Object.keys(SPECIALTY_ROLES)
 ];
 
 // What each role is called on screen. The stored value stays machine-readable
@@ -92,7 +99,8 @@ export const ROLE_LABELS: Record<string, string> = {
   admin: "Admin",
   management_specialist: "Management Specialist",
   technician: "Technician",
-  field_technician: "Technician · contact and payment links"
+  field_technician: "Technician · contact and payment links",
+  ...SPECIALTY_ROLES
 };
 
 export function normalizeRole(role: string | undefined): string {
@@ -240,7 +248,9 @@ const ROLE_PERMISSIONS: Record<string, Permission[]> = {
 export function permissionsFor(role: string | undefined): Permission[] {
   // An unrecognised role gets the narrowest set there is, never a default that
   // happens to be generous.
-  return ROLE_PERMISSIONS[normalizeRole(role)] || TECHNICIAN_PERMISSIONS;
+  const key = normalizeRole(role);
+  if (Object.hasOwn(SPECIALTY_ROLES, key)) return ROLE_PERMISSIONS[ROLE_FIELD_TECHNICIAN];
+  return ROLE_PERMISSIONS[key] || TECHNICIAN_PERMISSIONS;
 }
 
 export function can(role: string | undefined, permission: Permission): boolean {
@@ -300,7 +310,7 @@ export function canAdministerAccount(
   targetRole: string | undefined
 ): boolean {
   const target = normalizeRole(targetRole);
-  if (target === ROLE_MANAGEMENT_SPECIALIST || target === ROLE_OWNER || target === ROLE_FIELD_TECHNICIAN) {
+  if (target === ROLE_MANAGEMENT_SPECIALIST || target === ROLE_OWNER || target === ROLE_FIELD_TECHNICIAN || Object.hasOwn(SPECIALTY_ROLES, target)) {
     return isOwner(actorRole);
   }
   return canManageCrew(actorRole);
