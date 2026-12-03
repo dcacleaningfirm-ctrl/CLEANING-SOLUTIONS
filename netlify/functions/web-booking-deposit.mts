@@ -37,6 +37,13 @@ export default async (req: Request, _context: Context) => {
   if (!customerName || !phone || !email) {
     return Response.json({ error: "Name, phone and email are required." }, { status: 400 });
   }
+  if (preferredDate) {
+    const date = new Date(preferredDate + "T00:00:00Z");
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== preferredDate ||
+        date.getUTCDay() === 0 || date.getUTCDay() === 6) {
+      return Response.json({ error: "Choose a valid appointment date Monday through Friday." }, { status: 400 });
+    }
+  }
   const serviceAreaError = await checkServiceAddress({ address, city, state, zip });
   if (serviceAreaError) return Response.json({ error: serviceAreaError.error }, { status: serviceAreaError.status });
 

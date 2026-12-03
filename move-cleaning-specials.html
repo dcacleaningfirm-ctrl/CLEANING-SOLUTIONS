@@ -128,8 +128,8 @@
                   <div class="field"><label for="city">City</label><input id="city" name="city" autocomplete="address-level2" required></div>
                   <div class="field"><label for="state">State</label><input id="state" name="state" autocomplete="address-level1" maxlength="20" value="GA" required></div>
                   <div class="field"><label for="zip">ZIP code</label><input id="zip" name="zip_code" inputmode="numeric" autocomplete="postal-code" pattern="[0-9]{5}(-[0-9]{4})?" required></div>
-                  <div class="field"><label for="preferred-date">Preferred date</label><input id="preferred-date" name="preferred_date" type="date" required></div>
-                  <div class="field"><label for="preferred-time">Preferred arrival time</label><select id="preferred-time" name="preferred_time" required><option value="">Select a window</option><option value="Morning (8am–12pm)">Morning (8am–12pm)</option><option value="Afternoon (12pm–4pm)">Afternoon (12pm–4pm)</option><option value="Late afternoon (4pm–6pm)">Late afternoon (4pm–6pm)</option></select></div>
+                  <div class="field"><label for="preferred-date">Preferred date (Monday–Friday)</label><input id="preferred-date" name="preferred_date" type="date" required></div>
+                  <div class="field"><label for="preferred-time">Preferred arrival time</label><select id="preferred-time" name="preferred_time" required><option value="">Select a window</option><option value="Morning (9:45 AM–noon)">Morning (9:45 AM–noon)</option><option value="Afternoon (1:30–3:30 PM)">Afternoon (1:30–3:30 PM)</option><option value="Late afternoon (4:00–6:00 PM)">Late afternoon (4:00–6:00 PM)</option></select></div>
                 </div>
               </section>
 
@@ -182,5 +182,6 @@
   <footer class="site-footer"><div class="container"><div class="footer-bottom"><span>© 2026 Deluxe Carpet &amp; Air Duct Cleaning Solutions LLC, operating as DCA Cleaning Solutions. Atlanta, Georgia.</span><span><a href="/privacy">Privacy</a> · <a href="/service-terms">Service terms</a></span></div><p class="footer-legal">Prices shown are starting planning estimates. Final scope and price are confirmed before work begins after property size, condition, requested services and access are reviewed. Cleaning improves appearance but cannot reverse permanent damage, wear, dye loss or material failure.</p></div></footer>
   <script src="/data/pricing.js" defer></script>
   <script src="/assets/site.js" defer></script>
+  <script src="/assets/booking-weekdays.js" defer></script>
 </body>
 </html>
