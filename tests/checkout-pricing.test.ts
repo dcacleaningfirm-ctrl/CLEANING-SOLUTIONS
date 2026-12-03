@@ -2,18 +2,21 @@ import { describe, expect, it } from "vitest";
 import { calculateCheckout } from "../lib/checkout-pricing.js";
 
 const expected: Record<string, number> = {
-  CARPET119: 11900,
-  CARPET159: 15900,
+  CARPET119: 14400,
+  CARPET159: 18400,
+  FIVESTEAM: 18400,
+  FIVEDEEP: 25900,
+  FIVEPET: 31900,
   CARPET199: 22400,
-  CARPET350: 35000,
-  CARPET431: 43100,
+  CARPET350: 37500,
+  CARPET431: 45600,
   DUCT299: 32400,
-  VENTS199: 19900,
-  COMBO498: 49800,
-  UPHOLSTERY199: 19900,
-  MOVE249: 24900,
-  MOVE399: 39900,
-  MOVE599: 59900
+  VENTS199: 22400,
+  COMBO498: 52300,
+  UPHOLSTERY199: 22400,
+  MOVE249: 27400,
+  MOVE399: 42400,
+  MOVE599: 62400
 };
 
 describe("server-authoritative checkout pricing", () => {
@@ -46,8 +49,8 @@ describe("server-authoritative checkout pricing", () => {
       promotionCode: "COMBO498",
       quantities: { carpet_rooms: 7, hvac_units: 2 }
     });
-    expect(result.totalCents).toBe(89016);
-    expect(result.depositCents).toBe(17804);
+    expect(result.totalCents).toBe(91516);
+    expect(result.depositCents).toBe(18304);
   });
 
   it("prices a regular multi-service order without any browser total", () => {
@@ -70,8 +73,8 @@ describe("server-authoritative checkout pricing", () => {
       treatments: ["petTreatment"]
     });
     // Upholstery:  $477.00 - $47.70 (10%, rounded to cents) + $65 pet treatment.
-    expect(result.totalCents).toBe(49430);
-    expect(result.depositCents).toBe(9886);
+    expect(result.totalCents).toBe(51930);
+    expect(result.depositCents).toBe(10386);
     expect(result.promotionCode).toBe("NEXTDOOR10");
     expect(result.serviceDetail).toMatch(/10% off upholstery \(-\$47\.70\)/);
   });

@@ -10,8 +10,11 @@ const migration = readFileSync(
   "utf8"
 );
 
-test("every order defaults to $25 ENVMT and allows a per-order adjustment", () => {
-  assert.match(api, /ENVMT_CENTS = 2500/);
+test("orders default to $25 ENVMT and regular orders allow a per-order adjustment", () => {
+  const checkout = readFileSync(new URL("../lib/checkout-pricing.ts", import.meta.url), "utf8");
+  assert.match(checkout, /CHECKOUT_ENVIRONMENTAL_FEE_CENTS = 2500/);
+  assert.match(api, /ENVMT_CENTS = CHECKOUT_ENVIRONMENTAL_FEE_CENTS/);
+  assert.match(api, /supplied && !fixedFee/);
   assert.match(api, /Environmental Waste Fee \(ENVMT\)/);
   assert.equal((api.match(/withRequiredEnvmt\(/g) || []).length, 3);
   assert.match(api, /supplied\.unitPriceCents/);

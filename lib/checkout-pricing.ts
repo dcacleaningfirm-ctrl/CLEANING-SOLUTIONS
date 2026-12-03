@@ -2,6 +2,7 @@ import { priceMovePackages } from "./move-package-pricing.js";
 import { promotionByCode } from "./promotions.js";
 
 export const CHECKOUT_DEPOSIT_PERCENT = 20;
+export const CHECKOUT_ENVIRONMENTAL_FEE_CENTS = 2500;
 
 const SERVICES = Object.freeze({
   carpetRoom: 46.58,
@@ -131,11 +132,8 @@ function priceSpecial(code: string, q: Record<string, unknown>): CheckoutPricing
     detail.push("Flat published promotional rate");
   }
 
-  if (["FIVESTEAM", "FIVEDEEP", "FIVEPET", "CARPET199", "DUCT299"].includes(code)) {
-    total += 25;
-    detail.push("$25 environmental fee");
-  }
-  const totalCents = cents(total);
+  detail.push("$25 environmental fee");
+  const totalCents = cents(total) + CHECKOUT_ENVIRONMENTAL_FEE_CENTS;
   return {
     totalCents,
     depositCents: Math.ceil(totalCents * CHECKOUT_DEPOSIT_PERCENT / 100),
@@ -203,7 +201,9 @@ function priceGeneral(input: CheckoutPricingInput): CheckoutPricingResult {
   }
 
   if (total <= 0) throw new Error("At least one priced service is required");
-  const totalCents = cents(total);
+  const promoApplied = useVents199 || useNextdoor10;
+  if (promoApplied) detail.push("$25 environmental fee");
+  const totalCents = cents(total) + (promoApplied ? CHECKOUT_ENVIRONMENTAL_FEE_CENTS : 0);
   return {
     totalCents,
     depositCents: Math.ceil(totalCents * CHECKOUT_DEPOSIT_PERCENT / 100),
