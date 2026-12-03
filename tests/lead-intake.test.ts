@@ -15,6 +15,12 @@ registerHooks({
       return nextResolve(`${specifier.slice(0, -3)}.ts`, context);
     }
     return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === new URL("../db/index.ts", import.meta.url).href) {
+      return { format: "module", shortCircuit: true, source: "export const db = {};" };
+    }
+    return nextLoad(url, context);
   }
 });
 

@@ -567,7 +567,7 @@
       add(item.label, key.indexOf("petTreatment") === 0 ? "Optional add-on; home size confirmed before treatment" : "Optional add-on", item.price);
     });
 
-    if ((vents > 0 && draft.promo_applied) || couponApplied) add("Environmental fee", "Per order", (pricing.environmentalFee ?? 25));
+    if (lines.length) add("Environmental fee", "Per order", (pricing.environmentalFee ?? 25));
     return { lines: lines, total: total, couponApplied: couponApplied };
   }
 

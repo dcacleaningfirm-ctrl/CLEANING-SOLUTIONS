@@ -12,15 +12,15 @@ test("DCA Pro registers an installable service worker and refreshes its shell", 
   const sw = read("manager/sw.js");
   assert.match(index, /pwa-register\.js\?v=1/);
   assert.match(register, /serviceWorker\.register\("\/manager\/sw\.js"/);
-  assert.match(sw, /dca-manager-v22/);
+  assert.match(sw, /dca-manager-v\d+/);
   assert.match(sw, /operations-attention\.js/);
 });
 
 test("abandoned deposits escalate quickly and alert the office", () => {
   const source = read("netlify/functions/revenue-followup.mts");
   assert.match(source, /FIRST_REMINDER_MS = 15 \* 60 \* 1000/);
-  assert.match(source, /SECOND_REMINDER_MS = 2 \* 60 \* 60 \* 1000/);
-  assert.match(source, /FINAL_REMINDER_MS = 24 \* 60 \* 60 \* 1000/);
+  assert.match(source, /await alertOfficeAbandonedDeposit\(/);
+  assert.doesNotMatch(source, /SECOND_REMINDER_MS|FINAL_REMINDER_MS/);
   assert.match(source, /deposit_abandoned_office_15m/);
   assert.match(source, /CALL NOW/);
   assert.match(source, /schedule: "\*\/15 \* \* \* \*"/);

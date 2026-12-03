@@ -12,7 +12,7 @@ const monday=new Date('2026-11-02T15:00:00Z');
 test("website checkout and office catalog agree on standard upholstery prices",()=>{
  for(const [key,quantity,expected] of [["armchair","armchairs",7900],["loveseat","loveseats",11900],["sofa","sofas",14900],["sectional","sectionals",24900]] as const){
   const quote=calculateCheckout({orderMode:"general",quantities:{[quantity]:1}});
-  assert.equal(quote.totalCents,expected);
+  assert.equal(quote.totalCents,expected+2500);
   assert.equal(context.window.DCA_PRICING.services[key].price*100,expected);
  }
  assert.equal(calculateCheckout({orderMode:"special",promotionCode:"UPHOLSTERY199"}).totalCents,22400);

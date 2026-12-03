@@ -201,9 +201,8 @@ function priceGeneral(input: CheckoutPricingInput): CheckoutPricingResult {
   }
 
   if (total <= 0) throw new Error("At least one priced service is required");
-  const promoApplied = useVents199 || useNextdoor10;
-  if (promoApplied) detail.push("$25 environmental fee");
-  const totalCents = cents(total) + (promoApplied ? CHECKOUT_ENVIRONMENTAL_FEE_CENTS : 0);
+  detail.push("$25 environmental fee");
+  const totalCents = cents(total) + CHECKOUT_ENVIRONMENTAL_FEE_CENTS;
   return {
     totalCents,
     depositCents: Math.ceil(totalCents * CHECKOUT_DEPOSIT_PERCENT / 100),
