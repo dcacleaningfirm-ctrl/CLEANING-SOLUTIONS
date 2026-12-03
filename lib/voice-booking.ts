@@ -257,6 +257,8 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
     .update(leads)
     .set({ jobId: job.id, status: "scheduled", updatedAt: new Date() })
     .where(eq(leads.id, intake.lead.id));
+  const { alertJobAssignment } = await import("./owner-push.js");
+  await alertJobAssignment(availability.assignedTo, job.id);
   await db.insert(jobItems).values(quote.items.map((item) => ({ ...item, jobId: job.id })));
   await db.insert(jobEvents).values({
     jobId: job.id,

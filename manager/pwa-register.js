@@ -37,7 +37,7 @@
       }
       if (!subscription) {
         var response = await fetch(api);
-        if (!response.ok) throw Error("Please sign in as the owner and try again.");
+        if (!response.ok) throw Error("Please sign in to your DCA Pro team account and try again.");
         var config = await response.json();
         var raw = atob(config.publicKey.replace(/-/g, "+").replace(/_/g, "/"));
         subscription = await registration.pushManager.subscribe({

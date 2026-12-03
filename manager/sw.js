@@ -7,7 +7,7 @@
  *
  * Bump VERSION to push a new shell to every installed phone.
  */
-var VERSION = "dca-manager-v26";
+var VERSION = "dca-manager-v27";
 var SHELL = [
   "/manager/",
   "/manager/manager.css",
@@ -177,17 +177,21 @@ self.addEventListener("fetch", function (event) {
   );
 });
 
+function notificationView(view) {
+  return view === "jobs" || view === "leads" ? view : "dashboard";
+}
+
 self.addEventListener("push", function (event) {
   var message = event.data ? event.data.json() : {};
   event.waitUntil(self.registration.showNotification("DCA Pro Manager", {
     body: message.body || "New activity in DCA Pro.",
     icon: "/manager/icon-192.png",
-    data: { view: message.view === "leads" ? "leads" : "dashboard" }
+    data: { view: notificationView(message.view) }
   }));
 });
 
 self.addEventListener("notificationclick", function (event) {
   event.notification.close();
   var view = event.notification.data && event.notification.data.view;
-  event.waitUntil(self.clients.openWindow("/manager/?view=" + (view === "leads" ? "leads" : "dashboard")));
+  event.waitUntil(self.clients.openWindow("/manager/?view=" + notificationView(view)));
 });

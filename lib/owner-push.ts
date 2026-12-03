@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import { assignmentRecipients, shouldNotifyDevice } from "./route-notification-recipients.ts";
 import webpush from "web-push";
 
 export interface Device {
@@ -8,7 +9,7 @@ export interface Device {
 }
 
 const store = () => getStore({ name: "manager-owner-push", consistency: "strong" });
-const keyFor = (endpoint: string) => "devices/" + createHash("sha256").update(endpoint).digest("hex");
+const keyFor = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex");
 
 export function validDevice(device: Device): boolean {
   try {
@@ -42,18 +43,31 @@ export async function sendToDevice(device: Device, body: string, view: string) {
   });
 }
 
-export async function saveDevice(device: Device) {
-  await store().setJSON(keyFor(device.endpoint), device);
+export async function saveDevice(device: Device, employeeId: number) {
+  const key = keyFor(device.endpoint);
+  await store().delete("devices/" + key);
+  await store().setJSON("team/" + key, { endpoint: device.endpoint, keys: device.keys, employeeId });
 }
-export async function removeDevice(endpoint: string) { await store().delete(keyFor(endpoint)); }
+export async function removeDevice(endpoint: string) { await Promise.all(["devices/", "team/"].map(prefix => store().delete(prefix + keyFor(endpoint)))); }
 
-export async function alertOwnerPhone(body: string, view: string) {
+async function notifyPhones(body: string, view: string, assignedTo?: number) {
   try {
     const blobs = store();
-    const { blobs: devices } = await blobs.list({ prefix: "devices/" });
+    const lists = await Promise.all(["devices/", "team/"].map(prefix => blobs.list({ prefix })));
+    const devices = lists.flatMap(list => list.blobs);
+    if (!devices.length) return;
+    const [{ db }, { employees }, { eq }, { isOwner }] = await Promise.all([
+      import("../db/index.js"), import("../db/schema.js"), import("drizzle-orm"), import("./manager-session.js")
+    ]);
+    const staff = await db.select({ id: employees.id, role: employees.role, email: employees.email, name: employees.name })
+      .from(employees).where(eq(employees.active, true));
+    const owners = staff.filter(person => isOwner(person.role));
+    const recipients = assignedTo === undefined ? new Set(owners.map(person => person.id)) : assignmentRecipients(staff, assignedTo);
+    // Subscriptions created before team alerts belonged exclusively to the owner.
+    const legacyOwner = assignedTo === undefined ? owners.length > 0 : owners.length === 1 && recipients.has(owners[0].id);
     await Promise.all(devices.map(async ({ key }) => {
-      const device: Device | null = await blobs.get(key, { type: "json" });
-      if (!device) return;
+      const device: (Device & {employeeId?: number}) | null = await blobs.get(key, { type: "json" });
+      if (!device || !shouldNotifyDevice(device.employeeId, recipients, legacyOwner)) return;
       try { await sendToDevice(device, body, view); }
       catch (error) {
         const status = (error as {statusCode?:number}).statusCode;
@@ -62,4 +76,12 @@ export async function alertOwnerPhone(body: string, view: string) {
       }
     }));
   } catch { console.warn("Owner phone alerts unavailable"); }
+}
+
+export function alertOwnerPhone(body: string, view: string) {
+  return notifyPhones(body, view);
+}
+
+export async function alertJobAssignment(assignedTo: number | null | undefined, jobId: number) {
+  if (assignedTo) await notifyPhones("Job #" + jobId + " has been assigned. Open Jobs to see the route.", "jobs", assignedTo);
 }

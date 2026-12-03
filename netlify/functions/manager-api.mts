@@ -1,3 +1,4 @@
+import { alertJobAssignment } from "../../lib/owner-push.js";
 import { createInvoicePaymentLink } from "../../lib/invoice-payment.js";
 import { allowsCustomerJobNotification } from "../../lib/customer-notification-policy.js";
 import { checkServiceAddressText } from "../../lib/service-area-check.js";
@@ -3152,6 +3153,7 @@ export default async (req: Request, context: Context) => {
       // whole point of taking it here, so the send happens as part of the same
       // request. A failed send never fails the booking — it comes back in the
       // response and is written to the job's history.
+      await alertJobAssignment(assignedTo, job.id);
       const booked = await loadJob(job.id);
       const confirmChannels = readChannels(body.sendConfirmation);
       let confirmation = null;
@@ -3383,7 +3385,14 @@ export default async (req: Request, context: Context) => {
       }
 
       if (Object.keys(updates).length > 0) {
-        await db.update(jobs).set(updates).where(eq(jobs.id, id));
+        if (updates.assignedTo !== undefined) {
+          const changed = await db.update(jobs).set(updates).where(and(eq(jobs.id, id),
+            sql`${jobs.assignedTo} is not distinct from ${existing.assignedTo}::integer`)).returning({ id: jobs.id });
+          if (!changed.length) return json({ error: "Job assignment changed. Refresh and try again." }, { status: 409 });
+          await alertJobAssignment(updates.assignedTo as number | null, id);
+        } else {
+          await db.update(jobs).set(updates).where(eq(jobs.id, id));
+        }
       }
       for (const ev of events) {
         await db.insert(jobEvents).values({
@@ -4067,6 +4076,7 @@ export default async (req: Request, context: Context) => {
         .set({ lastActivityAt: new Date() })
         .where(eq(customers.id, customer.id));
 
+      await alertJobAssignment(assignedTo, job.id);
       console.log(`lead ${id} converted to job ${job.id} by employee ${account.id}`);
       return json({ jobId: job.id, lead: await loadLead(id) }, { status: 201 });
     }
