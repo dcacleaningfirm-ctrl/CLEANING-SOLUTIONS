@@ -1,0 +1,16 @@
+name: Build DCA Pro iPhone calling
+on:
+  pull_request:
+    paths:
+      - 'native/ios/**'
+      - '.github/workflows/office-iphone.yml'
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile for iPhone without distribution signing
+        run: xcodebuild -project native/ios/DCACalls.xcodeproj -scheme DCACalls -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO build
