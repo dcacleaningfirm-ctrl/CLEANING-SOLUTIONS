@@ -343,3 +343,11 @@ test("payment link requests and routes enforce the field technician assignment o
   assert.match(invoices, /actor\.assignedJobsOnly \? eq\(jobs\.assignedTo, actor\.id\) : undefined/);
   assert.match(invoices, /method !== "POST" \|\| suffix !== "payment-link"/);
 });
+
+test("specialty roles have the same scoped permissions and owner controls as a field technician", () => {
+  for (const role of ["hvac_tech", "mold_remediation_specialist", "carpet_air_duct_tech"]) {
+    assert.deepEqual(permissionsFor(role), permissionsFor("field_technician"));
+    assert.equal(canAdministerAccount("admin", role), false);
+    assert.equal(canAdministerAccount(ROLE_OWNER, role), true);
+  }
+});

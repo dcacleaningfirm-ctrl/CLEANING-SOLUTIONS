@@ -87,7 +87,7 @@
   // The roles an account can hold. Kept in step with CREW_ROLES in
   // lib/manager-session.ts; the crew screen prefers the list the server sends
   // back, which also says which of them this account is allowed to hand out.
-  var CREW_ROLES = ["owner", "manager", "admin", "management_specialist", "technician", "field_technician"];
+  var CREW_ROLES = ["owner", "manager", "admin", "management_specialist", "technician", "field_technician", "hvac_tech", "mold_remediation_specialist", "carpet_air_duct_tech"];
 
   var ROLE_LABELS = {
     // Matches ROLE_LABELS in lib/manager-session.ts. The server sends the label
@@ -97,7 +97,10 @@
     admin: "Admin",
     management_specialist: "Management Specialist",
     technician: "Technician",
-    field_technician: "Technician · contact and payment links"
+    field_technician: "Technician · contact and payment links",
+    hvac_tech: "HVAC Tech",
+    mold_remediation_specialist: "Mold Remediation Specialist",
+    carpet_air_duct_tech: "Carpet Cleaning / Air Duct Tech"
   };
 
   function roleLabel(role) {
