@@ -14,13 +14,14 @@ const verifyUi = read("manager/verification-health.js");
 const indexing = read("tools/refresh-public-index-signals.mjs");
 const netlify = read("netlify.toml");
 
-assert.match(depositApi, /DEPOSIT_PERCENT = 20/);
-assert.match(depositApi, /isGeneralBooking/);
+assert.match(read("lib/checkout-pricing.ts"), /CHECKOUT_DEPOSIT_PERCENT = 20/);
+assert.match(depositApi, /calculateCheckout\(\{/);
+assert.match(depositApi, /orderMode: body\.orderMode/);
 assert.match(depositApi, /ensureVoicePaymentLink/);
 assert.match(depositClient, /data-review-form/);
 assert.match(depositClient, /Continue to secure deposit/);
 assert.match(depositBuild, /20% deposit/);
-assert.match(depositBuild, /general-deposit\.js\?v=1/);
+assert.match(depositBuild, /general-deposit\.js\?v=\d+/);
 
 assert.match(proof, /paid-web-booking/);
 assert.match(proof, /proven: true/);

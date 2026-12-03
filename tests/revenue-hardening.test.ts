@@ -24,7 +24,7 @@ assert.match(managerRefund, /reconcileCloverRefundForPayment/);
 
 assert.match(alertApi, /lead_alert/);
 assert.match(alertApi, /status, "failed"/);
-assert.match(managerIndex, /lead-alert-warnings\.js\?v=1/);
+assert.match(managerIndex, /lead-alert-warnings\.js\?v=\d+/);
 assert.match(managerIndex, /funnel-health\.js\?v=1/);
 assert.match(ownerCleanup, /data-owner-delete-type/);
 assert.match(ownerCleanup, /data-owner-sync-payment/);
@@ -36,7 +36,7 @@ assert.match(indexRefresh, /contact\.html/);
 assert.match(indexRefresh, /areas/);
 assert.match(netlify, /refresh-public-index-signals\.mjs/);
 assert.match(netlify, /Cache-Control = "public, max-age=0, must-revalidate"/);
-assert.match(sw, /dca-manager-v20/);
+assert.match(sw, /dca-manager-v\d+/);
 assert.match(sw, /owner-cleanup\.js/);
 
 console.log("Revenue hardening guards passed");

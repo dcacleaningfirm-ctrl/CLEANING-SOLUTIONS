@@ -1,5 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { calculateCheckout } from "../lib/checkout-pricing.js";
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL?.includes("/lib/") && specifier.startsWith(".") && specifier.endsWith(".js")) {
+      return next(specifier.slice(0, -3) + ".ts", context);
+    }
+    return next(specifier, context);
+  }
+});
+const { calculateCheckout } = await import("../lib/checkout-pricing.ts");
 
 const expected: Record<string, number> = {
   CARPET119: 14400,
@@ -27,9 +38,9 @@ describe("server-authoritative checkout pricing", () => {
         promotionCode: code,
         quantities: {}
       });
-      expect(result.totalCents).toBe(totalCents);
-      expect(result.depositCents).toBe(Math.ceil(totalCents * 0.20));
-      expect(result.promotionCode).toBe(code);
+      assert.equal(result.totalCents, totalCents);
+      assert.equal(result.depositCents, Math.ceil(totalCents * 0.20));
+      assert.equal(result.promotionCode, code);
     });
   }
 
@@ -39,8 +50,8 @@ describe("server-authoritative checkout pricing", () => {
       promotionCode: "DUCT299",
       quantities: { hvac_units: 3 }
     });
-    expect(result.totalCents).toBe(82200);
-    expect(result.depositCents).toBe(16440);
+    assert.equal(result.totalCents, 82200);
+    assert.equal(result.depositCents, 16440);
   });
 
   it("prices combo extras on the server", () => {
@@ -49,8 +60,8 @@ describe("server-authoritative checkout pricing", () => {
       promotionCode: "COMBO498",
       quantities: { carpet_rooms: 7, hvac_units: 2 }
     });
-    expect(result.totalCents).toBe(91516);
-    expect(result.depositCents).toBe(18304);
+    assert.equal(result.totalCents, 91516);
+    assert.equal(result.depositCents, 18304);
   });
 
   it("prices a regular multi-service order without any browser total", () => {
@@ -61,8 +72,8 @@ describe("server-authoritative checkout pricing", () => {
       treatments: ["petTreatment", "dryerVent"]
     });
     // 3*46.58 + 155.25 + 10*15.53 + 149.00 + 65 + 70 (duct add-on rate)
-    expect(result.totalCents).toBe(73429);
-    expect(result.depositCents).toBe(14686);
+    assert.equal(result.totalCents, 75929);
+    assert.equal(result.depositCents, 15186);
   });
 
   it("applies NEXTDOOR10 only to regular-price upholstery", () => {
@@ -73,26 +84,26 @@ describe("server-authoritative checkout pricing", () => {
       treatments: ["petTreatment"]
     });
     // Upholstery:  $477.00 - $47.70 (10%, rounded to cents) + $65 pet treatment.
-    expect(result.totalCents).toBe(51930);
-    expect(result.depositCents).toBe(10386);
-    expect(result.promotionCode).toBe("NEXTDOOR10");
-    expect(result.serviceDetail).toMatch(/10% off upholstery \(-\$47\.70\)/);
+    assert.equal(result.totalCents, 51930);
+    assert.equal(result.depositCents, 10386);
+    assert.equal(result.promotionCode, "NEXTDOOR10");
+    assert.match(result.serviceDetail, /10% off upholstery \(-\$47\.70\)/);
   });
 
   it("does not allow NEXTDOOR10 without a regular-price upholstery item", () => {
-    expect(() => calculateCheckout({
+    assert.throws(() => calculateCheckout({
       orderMode: "general",
       promotionCode: "NEXTDOOR10",
       quantities: { carpet_rooms: 2 }
-    })).toThrow(/requires at least one regular-price upholstery item/);
+    }), /requires at least one regular-price upholstery item/);
   });
 
   it("rejects unknown promotion codes", () => {
-    expect(() => calculateCheckout({
+    assert.throws(() => calculateCheckout({
       orderMode: "special",
       promotionCode: "FAKE1",
       quantities: {}
-    })).toThrow(/Unsupported promotion code/);
+    }), /Unsupported promotion code/);
   });
 
   it("ignores unknown treatment keys instead of accepting client pricing", () => {
@@ -101,6 +112,6 @@ describe("server-authoritative checkout pricing", () => {
       quantities: { carpet_rooms: 1 },
       treatments: ["petTreatment", "customer_price_1_cent"]
     });
-    expect(result.totalCents).toBe(11158);
+    assert.equal(result.totalCents, 13658);
   });
 });

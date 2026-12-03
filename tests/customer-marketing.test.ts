@@ -244,14 +244,14 @@ test("the promotions the site advertises are the ones a campaign can use", () =>
     assert.ok(PROMOTION_CODES.includes(code), `${code} is missing from the catalog`);
   }
   for (const promotion of PROMOTIONS) {
-    // Each one points at a short URL the site already publishes, so nothing
-    // here invents a page.
-    assert.match(promotion.path, /^\/[a-z0-9]+$/);
-    assert.match(
-      REDIRECTS,
-      new RegExp(`^${promotion.path.replace("/", "\\/")}\\s`, "m"),
-      `${promotion.code} points at ${promotion.path}, which the site does not redirect`
-    );
+    const destination = new URL(promotion.path, "https://www.dcacleaningsolutions.com");
+    assert.equal(destination.origin, "https://www.dcacleaningsolutions.com");
+    if (destination.pathname === "/quote") {
+      assert.equal(destination.searchParams.get("code"), promotion.code);
+    } else {
+      assert.ok(REDIRECTS.split("\n").some(line => line.split(/\s+/)[0] === promotion.path),
+        `${promotion.code} points at ${promotion.path}, which the site does not redirect`);
+    }
     assert.ok(promotion.price > 0);
     assert.ok(promotion.name.length > 3);
   }

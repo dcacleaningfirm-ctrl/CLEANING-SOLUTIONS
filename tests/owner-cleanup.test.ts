@@ -28,7 +28,7 @@ test("job and payment cleanup remove false revenue attribution", async () => {
 test("owner cleanup control loads on every manager view", async () => {
   const html = await text("manager/index.html");
   const client = await text("manager/owner-cleanup.js");
-  assert.match(html, /owner-cleanup\.js\?v=1/);
+  assert.match(html, /owner-cleanup\.js\?v=\d+/);
   assert.match(client, /document\.querySelectorAll\("\.view"\)/);
   assert.match(client, /Delete test \/ false data/);
   assert.match(client, /Deleting a PAYMENT RECORD does NOT refund a real Clover charge/);
