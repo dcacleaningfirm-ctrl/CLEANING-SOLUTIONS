@@ -15,7 +15,8 @@
     "@netlify/edge-functions": "^3.0.7",
     "@netlify/functions": "^5.2.2",
     "drizzle-orm": "^1.0.0-beta.22",
-    "pdf-lib": "^1.17.1"
+    "pdf-lib": "^1.17.1",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "drizzle-kit": "^1.0.0-beta.22"
