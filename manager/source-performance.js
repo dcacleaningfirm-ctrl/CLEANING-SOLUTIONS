@@ -46,7 +46,15 @@
 
     var panel = document.createElement("div");
     panel.id = "source-performance-panel";
+    var weekly = data.weekly || [];
+    var paid = weekly.reduce(function (sum, row) { return sum + Number(row.completedPaid); }, 0);
     panel.innerHTML =
+      '<div class="card"><h2>This week: ' + paid + ' of 17 completed, paid jobs</h2>' +
+      '<p>Week starts Monday, Atlanta time. Deposit counts when recorded payments first cover 20% of the job total.</p>' +
+      '<table><thead><tr><th>Source</th><th>Booking requests</th><th>Deposit covered</th><th>Completed and fully paid</th></tr></thead><tbody>' +
+      weekly.map(function (row) { return '<tr><td>' + esc(row.key) + '</td><td>' + Number(row.requests) +
+        '</td><td>' + Number(row.deposits) + '</td><td>' + Number(row.completedPaid) + '</td></tr>'; }).join('') +
+      '</tbody></table></div>' +
       '<div class="card"><p class="eyebrow">What is making money</p><h2>Lead source performance</h2>' +
       '<p class="hint">Last ' + Number(data.periodDays || 90) +
       ' days. Paid revenue comes from recorded job payments, not ad-platform conversion estimates.</p></div>' +
