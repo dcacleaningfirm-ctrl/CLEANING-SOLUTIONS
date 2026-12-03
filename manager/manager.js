@@ -87,7 +87,7 @@
   // The roles an account can hold. Kept in step with CREW_ROLES in
   // lib/manager-session.ts; the crew screen prefers the list the server sends
   // back, which also says which of them this account is allowed to hand out.
-  var CREW_ROLES = ["owner", "manager", "admin", "management_specialist", "technician"];
+  var CREW_ROLES = ["owner", "manager", "admin", "management_specialist", "technician", "field_technician"];
 
   var ROLE_LABELS = {
     // Matches ROLE_LABELS in lib/manager-session.ts. The server sends the label
@@ -96,7 +96,8 @@
     manager: "Manager",
     admin: "Admin",
     management_specialist: "Management Specialist",
-    technician: "Technician"
+    technician: "Technician",
+    field_technician: "Technician · contact and payment links"
   };
 
   function roleLabel(role) {
@@ -372,7 +373,7 @@
     if (person.email) {
       buttons.push('<a class="btn btn-ghost btn-sm" href="mailto:' + esc(person.email) + '">Email</a>');
     }
-    if (person.id) {
+    if (person.id && !hasPerm("job_payment_links")) {
       buttons.push(
         '<button type="button" class="btn btn-ghost btn-sm" data-edit-customer="' + person.id + '"' +
         (jobId ? ' data-from-job="' + jobId + '"' : "") + ">Edit customer</button>"
@@ -6972,14 +6973,14 @@
         '<a class="btn btn-primary btn-sm" href="' + esc(url) + '" target="_blank" rel="noopener">Directions</a>'
       );
     }
-    if (!mapped && (stop.address || stop.formattedAddress)) {
+    if (!hasPerm("job_payment_links") && !mapped && (stop.address || stop.formattedAddress)) {
       buttons.push(
         '<button type="button" class="btn btn-ghost btn-sm" data-locate-job="' + j.id + '">Put this stop on the map</button>'
       );
     }
     // Correcting where this one visit happens, without touching the account's
     // own address — a tenant, a second property, a unit number that was missed.
-    buttons.push(
+    if (!hasPerm("job_payment_links")) buttons.push(
       '<button type="button" class="btn btn-ghost btn-sm" data-edit-address="' + j.id + '">Change address</button>'
     );
     var note = "";
@@ -7112,8 +7113,17 @@
       api("jobs/" + j.id + "/notes", { method: "POST", body: { message: msg } }).then(renderDrawer);
     });
 
+    if (hasPerm("job_payment_links")) {
+      ["d-status", "d-assign", "d-date", "d-time", "d-duration", "d-reschedule", "d-note-input"].forEach(function (id) {
+        var control = document.getElementById(id);
+        if (control) control.disabled = true;
+      });
+      var noteForm = document.getElementById("d-note");
+      if (noteForm) noteForm.hidden = true;
+    } else {
+      renderTicket();
+    }
     wirePayments(data);
-    renderTicket();
   }
 
   // ---------- the ticket, reworked at the door ----------
@@ -7450,6 +7460,14 @@
   // balance, the dashboard and the customer's receipt all agree.
   function paymentsSection(data) {
     var j = data.job;
+    if (hasPerm("job_payment_links")) {
+      return '<h3 class="section-title">Payment link</h3>' +
+        (j.status === "cancelled" || data.balanceCents <= 0
+          ? '<p>No payment link available for this job.</p>'
+          : '<button type="button" class="btn btn-primary btn-sm" id="d-share-payment-link">Create payment link</button>' +
+            '<label class="field" id="d-payment-link-field" hidden><span>Copy the secure link to share with this customer</span>' +
+            '<input type="url" id="d-payment-link-url" readonly></label>');
+    }
     var paid = data.paidCents || 0;
     var balance = data.balanceCents != null ? data.balanceCents : Math.max(0, j.priceCents - paid);
     var history = (data.payments || []).length
@@ -7565,6 +7583,24 @@
 
   function wirePayments(data) {
     var j = data.job;
+    var share = document.getElementById("d-share-payment-link");
+    if (share) {
+      share.addEventListener("click", async function () {
+        share.disabled = true;
+        try {
+          var result = await api("jobs/" + j.id + "/invoice/payment-link", { method: "POST" });
+          var field = document.getElementById("d-payment-link-url");
+          if (!share.isConnected || !field) return;
+          field.value = result.url;
+          document.getElementById("d-payment-link-field").hidden = false;
+          field.focus();
+          field.select();
+        } catch (error) {
+          toast(error.message || "The payment link could not be created.");
+          share.disabled = false;
+        }
+      });
+    }
 
     var deposit = document.getElementById("d-deposit");
     if (deposit) {

@@ -11,14 +11,17 @@ const files = () => getStore({ name: "commercial-documents", consistency: "stron
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { "cache-control": "no-store" } });
 const field = (body: Record<string, unknown>, key: string, max: number) => String(body[key] || "").trim().slice(0, max);
 
-export async function handleJobInvoice(req: Request, path: string, actor: { id: number; name: string }) {
+export async function handleJobInvoice(req: Request, path: string, actor: { id: number; name: string; assignedJobsOnly?: boolean }) {
   const method = req.method.toUpperCase();
   const match = path.match(/^jobs\/(\d+)\/invoice(?:\/(payment-link|photos|photos\/(\d+)|document\/(\d+)))?$/);
   if (!match) return json({ error: "Invoice route not found" }, 404);
   const id = Number(match[1]);
   const suffix = match[2] || "";
+  if (actor.assignedJobsOnly && (method !== "POST" || suffix !== "payment-link")) {
+    return json({ error: "Only the assigned job’s payment link is available" }, 403);
+  }
   const body = method === "POST" || method === "PATCH" ? await req.json().catch(() => ({})) as Record<string, unknown> : {};
-  const [row] = await db.select({ job: jobs, customer: customers }).from(jobs).innerJoin(customers, eq(jobs.customerId, customers.id)).where(eq(jobs.id, id));
+  const [row] = await db.select({ job: jobs, customer: customers }).from(jobs).innerJoin(customers, eq(jobs.customerId, customers.id)).where(and(eq(jobs.id, id), actor.assignedJobsOnly ? eq(jobs.assignedTo, actor.id) : undefined));
   if (!row) return json({ error: "Job not found" }, 404);
   const { job, customer } = row;
   const audit = (message: string) => db.insert(jobEvents).values({ jobId: id, employeeId: actor.id, kind: "invoice", message });

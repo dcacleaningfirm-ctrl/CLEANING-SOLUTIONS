@@ -320,3 +320,26 @@ test("the client asks the server what it may see rather than deciding for itself
   // left standing in front of the next.
   assert.match(client, /state\.permissions = \[\];\s*\n\s*state\.navigation = \[\];/);
 });
+
+test("field technicians can share assigned-job payment links without taking payments or accessing invoices", () => {
+  const role = "field_technician";
+  assert.ok(can(role, "job_payment_links"));
+  assert.ok(can(role, "jobs"));
+  assert.deepEqual(navigationFor(role), ["jobs", "maps"]);
+  for (const permission of ["charges", "customers", "customer_contacts", "book", "dashboard", "crew", "reports"] as const) {
+    assert.equal(can(role, permission), false, permission);
+  }
+  assert.equal(can("technician", "job_payment_links"), false);
+  assert.equal(canAdministerAccount("admin", role), false);
+  assert.equal(canAdministerAccount(ROLE_OWNER, role), true);
+});
+
+test("payment link requests and routes enforce the field technician assignment on the server", () => {
+  const api = readFileSync(API, "utf8");
+  const invoices = readFileSync(new URL("../lib/job-invoice-routes.ts", import.meta.url), "utf8");
+  assert.match(api, /assignedJobsOnly: fieldLink/);
+  assert.match(api, /ownJobsOnly \? eq\(jobs\.assignedTo, account\.id\) : undefined/);
+  assert.match(api, /allows\("job_payment_links"\)\) return denied\("updating jobs"\)/);
+  assert.match(invoices, /actor\.assignedJobsOnly \? eq\(jobs\.assignedTo, actor\.id\) : undefined/);
+  assert.match(invoices, /method !== "POST" \|\| suffix !== "payment-link"/);
+});
