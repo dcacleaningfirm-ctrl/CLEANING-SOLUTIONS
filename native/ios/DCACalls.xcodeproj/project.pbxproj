@@ -335,9 +335,6 @@
 			package = 8F03802A2F9188F0002198DE /* XCRemoteSwiftPackageReference "twilio-voice-ios" */;
 			productName = TwilioVoice;
 		};
-			isa = XCSwiftPackageProductDependency;
-			package = 8F03802A2F9188F0002198DE /* XCRemoteSwiftPackageReference "twilio-voice-ios" */;
-		};
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = AA000051AA000051AA000051 /* Project object */;
