@@ -7896,7 +7896,7 @@
         // shown, so nothing flashes up and then disappears.
         applyNavigation();
         showApp();
-        document.getElementById("owner-phone-alerts").hidden = !state.isOwner || d.employee.mustChangePin;
+        document.getElementById("owner-phone-alerts").hidden = Boolean(d.employee.mustChangePin);
         // A temporary code gets no further than this. The dialog goes up before
         // any screen is drawn, and the API would refuse those screens anyway.
         if (d.employee.mustChangePin) {
