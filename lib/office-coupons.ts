@@ -1,5 +1,5 @@
 import { PROMOTIONS, promotionByCode } from "./promotions.js";
-import { calculateCheckout } from "./checkout-pricing.js";
+import { calculateCheckout, CHECKOUT_ENVIRONMENTAL_FEE_CENTS } from "./checkout-pricing.js";
 
 type Line = { label: string; kind: string; quantity: number; unitPriceCents: number };
 export function validateOfficeCoupon(code: unknown, items: Line[], quantities: Record<string, unknown> | undefined, appointment: Date) {
@@ -21,7 +21,7 @@ export function validateOfficeCoupon(code: unknown, items: Line[], quantities: R
     }
     try {
       const price = calculateCheckout({ orderMode: "regular", promotionCode: key, quantities: quantities || {} });
-      if (selected[0].unitPriceCents !== price.totalCents) return "The upholstery coupon quote changed. Reapply NEXTDOOR10 before booking.";
+      if (selected[0].unitPriceCents !== price.totalCents - CHECKOUT_ENVIRONMENTAL_FEE_CENTS) return "The upholstery coupon quote changed. Reapply NEXTDOOR10 before booking.";
     } catch { return "NEXTDOOR10 needs at least one regular-price upholstery piece"; }
   } else if (selected[0].unitPriceCents !== Math.round(promotionByCode(key)!.price * 100)) return "The published coupon price changed. Reapply the offer before booking.";
   return null;

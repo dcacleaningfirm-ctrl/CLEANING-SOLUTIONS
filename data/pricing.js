@@ -7,6 +7,7 @@
 window.DCA_PRICING = Object.freeze({
   version: "2026-10-19",
   currency: "USD",
+  environmentalFee: 25,
   services: Object.freeze({
     carpetRoom: Object.freeze({ label: "Carpet cleaning — per room", price: 46.58 }),
     airDuctBase: Object.freeze({ label: "Air duct cleaning — system base", price: 155.25 }),

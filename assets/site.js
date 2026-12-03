@@ -114,7 +114,6 @@
 
     if (offer.kind === "carpet") {
       add(title, "Up to " + offer.includedAreas + " areas", offer.price);
-      if (["FIVESTEAM", "FIVEDEEP", "FIVEPET"].includes(offer.code)) add("Environmental fee", "Per order", 25);
       var extraAreas = Math.max(0, quantity - offer.includedAreas);
       if (extraAreas > 0) {
         add(
@@ -568,6 +567,7 @@
       add(item.label, key.indexOf("petTreatment") === 0 ? "Optional add-on; home size confirmed before treatment" : "Optional add-on", item.price);
     });
 
+    if ((vents > 0 && draft.promo_applied) || couponApplied) add("Environmental fee", "Per order", (pricing.environmentalFee ?? 25));
     return { lines: lines, total: total, couponApplied: couponApplied };
   }
 
@@ -1009,9 +1009,9 @@
         ? toCount(form.elements[quantities[1].field].value)
         : 0;
       var result = specialEstimate(offer, count, secondary);
-      if (result.lines.length && ["CARPET199", "DUCT299"].includes(offer.code)) {
-        result.lines.push({ label: "Environmental fee", detail: "Per order", total: 25 });
-        result.total = toCents(result.total + 25);
+      if (result.lines.length) {
+        result.lines.push({ label: "Environmental fee", detail: "Per order", total: (pricing.environmentalFee ?? 25) });
+        result.total = toCents(result.total + (pricing.environmentalFee ?? 25));
       }
 
       document.querySelectorAll("[data-quote-total]").forEach(function (element) {
@@ -1041,7 +1041,7 @@
       });
 
       var depositNote = form.querySelector("[data-five-deposit]");
-      if (depositNote) depositNote.textContent = (offer.code.startsWith("FIVE") || ["CARPET199", "DUCT299"].includes(offer.code)) ? offer.summary + " Your 20% deposit is " + formatPrice(result.total * 0.2) + "." : "";
+      if (depositNote) depositNote.textContent = result.lines.length ? offer.summary + " Your 20% deposit is " + formatPrice(Math.ceil(Math.round(result.total * 100) * 20 / 100) / 100) + "." : "";
       setHidden("planning_estimate", formatPrice(result.total));
       setHidden("estimate_breakdown", result.lines.map(function (line) {
         return line.label + ": " + formatPrice(line.total);
@@ -1197,8 +1197,8 @@
     function sync() {
       var offer = selectedOffer();
       if (!offer) return;
-      var formatted = formatPrice(offer.price);
-      var breakdown = offer.name + " (" + offer.code + ") — starting planning estimate: " + formatted;
+      var formatted = formatPrice(offer.price + (pricing.environmentalFee ?? 25));
+      var breakdown = offer.name + " (" + offer.code + ") — starting planning estimate: " + formatted + " including environmental fee";
 
       setHidden("promotion_name", offer.name);
       setHidden("promotion_quantity", "1");

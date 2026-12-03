@@ -6205,10 +6205,16 @@
     };
   }
 
+  function bookingEnvironmentalFeeCents() {
+    var b = state.booking;
+    var standardFee = Math.round((window.DCA_PRICING?.environmentalFee ?? 25) * 100);
+    return b.promotionCode ? standardFee : (b.envmtCents ?? standardFee);
+  }
+
   function bookingTotalCents() {
     return state.booking.items.reduce(function (sum, i) {
       return sum + i.unitPriceCents * i.quantity;
-    }, state.booking.envmtCents == null ? 2500 : state.booking.envmtCents);
+    }, bookingEnvironmentalFeeCents());
   }
 
   function bookingDepositCents() {
@@ -6291,7 +6297,7 @@
       '<div id="bk-items" class="booking-items"></div>' +
       '<div class="booking-fields"><label class="field"><span>Environmental Waste Fee <small>ENVMT · per order</small></span>' +
       '<div class="money-input"><span>$</span><input id="bk-envmt" type="number" min="0" max="1000" step="0.01" value="' +
-      ((b.envmtCents == null ? 2500 : b.envmtCents) / 100).toFixed(2) + '" /></div></label>' +
+      (bookingEnvironmentalFeeCents() / 100).toFixed(2) + '" /></div></label>' +
       '<div class="field"><span>Required deposit (20%)</span><strong class="mono" id="bk-deposit">' +
       fmtMoney(bookingDepositCents()) + "</strong></div></div>" +
       '<div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" id="bk-add-custom">Other charge</button>' +
@@ -6641,6 +6647,13 @@
   }
 
   function updateBookingTotal() {
+    var feeInput = document.getElementById("bk-envmt");
+    if (feeInput) {
+      feeInput.readOnly = Boolean(state.booking.promotionCode);
+      if (feeInput.readOnly || document.activeElement !== feeInput) {
+        feeInput.value = (bookingEnvironmentalFeeCents() / 100).toFixed(2);
+      }
+    }
     var total = document.getElementById("bk-total");
     if (total) total.textContent = fmtMoney(bookingTotalCents());
     var deposit = document.getElementById("bk-deposit");
@@ -6651,7 +6664,7 @@
       summary.innerHTML = b.items.length ? b.items.map(function (item) { return '<div><span>' + esc(item.quantity + ' × ' + item.label) + '</span><strong>' + fmtMoney(item.unitPriceCents * item.quantity) + '</strong></div>'; }).join("") : '<p class="hint">Choose an offer or add a service to begin.</p>';
       document.getElementById("bk-summary-coupon").textContent = b.promotionCode || "Regular pricing";
       document.getElementById("bk-summary-subtotal").textContent = fmtMoney(subtotal);
-      document.getElementById("bk-summary-fee").textContent = fmtMoney(b.envmtCents == null ? 2500 : b.envmtCents);
+      document.getElementById("bk-summary-fee").textContent = fmtMoney(bookingEnvironmentalFeeCents());
       document.getElementById("bk-summary-total").textContent = fmtMoney(bookingTotalCents());
       document.getElementById("bk-summary-deposit").textContent = fmtMoney(bookingDepositCents());
       document.getElementById("bk-summary-balance").textContent = fmtMoney(bookingTotalCents() - bookingDepositCents());
@@ -6817,7 +6830,7 @@
         kind: "fee",
         label: "Environmental Waste Fee (ENVMT)",
         quantity: 1,
-        unitPriceCents: b.envmtCents == null ? 2500 : b.envmtCents
+        unitPriceCents: bookingEnvironmentalFeeCents()
       }]),
       priceCents: bookingTotalCents(),
       force: force === true,

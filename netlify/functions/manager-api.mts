@@ -122,6 +122,7 @@ import { canOnboard, vendorOnboarding } from "../../lib/vendor-onboarding.js";
 import { handleCommercial } from "../../lib/commercial-routes.js";
 import { PROMOTIONS, promotionByCode } from "../../lib/promotions.js";
 import { capiQueueRows } from "../../lib/meta-capi.js";
+import { CHECKOUT_ENVIRONMENTAL_FEE_CENTS } from "../../lib/checkout-pricing.js";
 import { validateOfficeCoupon } from "../../lib/office-coupons.js";
 
 // Read + write API for the DCA Pro Manager app. Login lives in a separate
@@ -743,15 +744,15 @@ interface BookingItem {
 }
 
 const ENVMT_LABEL = "Environmental Waste Fee (ENVMT)";
-const ENVMT_CENTS = 2500;
+const ENVMT_CENTS = CHECKOUT_ENVIRONMENTAL_FEE_CENTS;
 const MAX_ENVMT_CENTS = 100000;
 const DEPOSIT_PERCENT = 20;
 
-function withRequiredEnvmt(items: BookingItem[]): BookingItem[] {
+function withRequiredEnvmt(items: BookingItem[], fixedFee = false): BookingItem[] {
   const supplied = items.find(
     (item) => item.kind === "fee" || item.label.toUpperCase() === ENVMT_LABEL.toUpperCase()
   );
-  const envmtCents = supplied
+  const envmtCents = supplied && !fixedFee
     ? Math.min(MAX_ENVMT_CENTS, Math.max(0, Math.round(supplied.unitPriceCents)))
     : ENVMT_CENTS;
   return [
@@ -2972,7 +2973,7 @@ export default async (req: Request, context: Context) => {
         ? parsedItems.items
         : [{ kind: "service", label: serviceType.slice(0, 160), detail: null, quantity: 1,
              unitPriceCents: fallbackPrice, amountCents: fallbackPrice }];
-      const requiredItems = withRequiredEnvmt(orderItems);
+      const requiredItems = withRequiredEnvmt(orderItems, Boolean(body.promotionCode?.trim()));
       const itemsTotal = requiredItems.reduce((sum, i) => sum + i.amountCents, 0);
       const priceCents = itemsTotal;
       if (!Number.isFinite(priceCents) || priceCents < 0 || priceCents > MAX_JOB_TOTAL_CENTS) {
