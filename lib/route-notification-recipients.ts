@@ -4,9 +4,9 @@ interface Staff {
   email: string | null;
 }
 
-export function assignmentRecipients(activeStaff: Staff[], assignedTo: number) {
+export function assignmentRecipients(activeStaff: Staff[], assignedTo?: number) {
   const recipients = new Set<number>();
-  if (activeStaff.some(person => person.id === assignedTo)) recipients.add(assignedTo);
+  if (assignedTo !== undefined && activeStaff.some(person => person.id === assignedTo)) recipients.add(assignedTo);
   const shacole = activeStaff.find(person => person.email?.trim().toLowerCase() === "linvaderjackson10@gmail.com");
   const matchingNames = activeStaff.filter(person => person.name.trim().toLowerCase() === "shacole jackson");
   if (shacole) recipients.add(shacole.id);

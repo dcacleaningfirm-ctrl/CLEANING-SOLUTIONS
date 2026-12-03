@@ -50,7 +50,7 @@ export async function saveDevice(device: Device, employeeId: number) {
 }
 export async function removeDevice(endpoint: string) { await Promise.all(["devices/", "team/"].map(prefix => store().delete(prefix + keyFor(endpoint)))); }
 
-async function notifyPhones(body: string, view: string, assignedTo?: number) {
+async function notifyPhones(body: string, view: string, assignedTo?: number, includeOffice = false) {
   try {
     const blobs = store();
     const lists = await Promise.all(["devices/", "team/"].map(prefix => blobs.list({ prefix })));
@@ -63,6 +63,7 @@ async function notifyPhones(body: string, view: string, assignedTo?: number) {
       .from(employees).where(eq(employees.active, true));
     const owners = staff.filter(person => isOwner(person.role));
     const recipients = assignedTo === undefined ? new Set(owners.map(person => person.id)) : assignmentRecipients(staff, assignedTo);
+    if (includeOffice) for (const id of assignmentRecipients(staff)) recipients.add(id);
     // Subscriptions created before team alerts belonged exclusively to the owner.
     const legacyOwner = assignedTo === undefined ? owners.length > 0 : owners.length === 1 && recipients.has(owners[0].id);
     await Promise.all(devices.map(async ({ key }) => {
@@ -84,4 +85,8 @@ export function alertOwnerPhone(body: string, view: string) {
 
 export async function alertJobAssignment(assignedTo: number | null | undefined, jobId: number) {
   if (assignedTo) await notifyPhones("Job #" + jobId + " has been assigned. Open Jobs to see the route.", "jobs", assignedTo);
+}
+
+export function alertOfficePhone(body: string, view: string) {
+  return notifyPhones(body, view, undefined, true);
 }

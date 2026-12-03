@@ -31,7 +31,7 @@ export async function alertOfficePayment(input: { jobId: number; customerId: num
     } catch { console.error("Payment alert log failed", { jobId: input.jobId, channel: target.channel }); }
     return result.ok;
   }));
-  const { alertOwnerPhone } = await import("./owner-push.js").catch(() => ({ alertOwnerPhone: async () => console.warn("Phone alert module unavailable") }));
-  await alertOwnerPhone("A Clover payment was recorded. Open DCA Pro for details.", "dashboard");
+  const { alertOfficePhone } = await import("./owner-push.js").catch(() => ({ alertOfficePhone: async () => console.warn("Phone alert module unavailable") }));
+  await alertOfficePhone("A Clover payment was recorded. Open DCA Pro for details.", "dashboard");
   return results.some(Boolean);
 }
