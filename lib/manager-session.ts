@@ -70,13 +70,15 @@ export interface SessionPayload {
 
 export const ROLE_OWNER = "owner";
 export const ROLE_MANAGEMENT_SPECIALIST = "management_specialist";
+export const ROLE_FIELD_TECHNICIAN = "field_technician";
 
 export const CREW_ROLES = [
   "owner",
   "manager",
   "admin",
   ROLE_MANAGEMENT_SPECIALIST,
-  "technician"
+  "technician",
+  ROLE_FIELD_TECHNICIAN
 ];
 
 // What each role is called on screen. The stored value stays machine-readable
@@ -89,7 +91,8 @@ export const ROLE_LABELS: Record<string, string> = {
   manager: "Manager",
   admin: "Admin",
   management_specialist: "Management Specialist",
-  technician: "Technician"
+  technician: "Technician",
+  field_technician: "Technician · contact and payment links"
 };
 
 export function normalizeRole(role: string | undefined): string {
@@ -159,6 +162,7 @@ export const PERMISSIONS = {
   imports: "imports",
   // Invoicing and taking payment.
   charges: "charges",
+  jobPaymentLinks: "job_payment_links",
   // The crew list: add a member, change a role, issue a login code.
   crew: "crew",
   // The security audit log.
@@ -229,7 +233,8 @@ const ROLE_PERMISSIONS: Record<string, Permission[]> = {
   admin: ADMIN_PERMISSIONS,
   manager: ADMIN_PERMISSIONS,
   management_specialist: MANAGEMENT_SPECIALIST_PERMISSIONS,
-  technician: TECHNICIAN_PERMISSIONS
+  technician: TECHNICIAN_PERMISSIONS,
+  field_technician: [...TECHNICIAN_PERMISSIONS, "job_payment_links"]
 };
 
 export function permissionsFor(role: string | undefined): Permission[] {
@@ -295,7 +300,7 @@ export function canAdministerAccount(
   targetRole: string | undefined
 ): boolean {
   const target = normalizeRole(targetRole);
-  if (target === ROLE_MANAGEMENT_SPECIALIST || target === ROLE_OWNER) {
+  if (target === ROLE_MANAGEMENT_SPECIALIST || target === ROLE_OWNER || target === ROLE_FIELD_TECHNICIAN) {
     return isOwner(actorRole);
   }
   return canManageCrew(actorRole);

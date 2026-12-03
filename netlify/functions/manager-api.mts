@@ -1066,8 +1066,9 @@ export default async (req: Request, context: Context) => {
       return handleCommercial(req, path.replace(/^commercial\/?/, ""), { id: account.id, name: account.name, role: account.role });
     }
     if (/^jobs\/\d+\/invoice(?:\/|$)/.test(path)) {
-      if (!allows("customers")) return denied("customer invoices");
-      return handleJobInvoice(req, path, { id: account.id, name: account.name });
+      const fieldLink = allows("job_payment_links") && method === "POST" && /^jobs\/\d+\/invoice\/payment-link$/.test(path);
+      if (!allows("customers") && !fieldLink) return denied("customer invoices");
+      return handleJobInvoice(req, path, { id: account.id, name: account.name, assignedJobsOnly: fieldLink });
     }
 
     // --- Dashboard -------------------------------------------------------
@@ -1439,7 +1440,7 @@ export default async (req: Request, context: Context) => {
 
     const locateMatch = path.match(/^jobs\/(\d+)\/locate$/);
     if (locateMatch && method === "POST") {
-      if (!allows("jobs")) return denied("updating a service address");
+      if (allows("job_payment_links") || !allows("jobs")) return denied("updating a service address");
       const id = Number(locateMatch[1]);
       const [existing] = await db.select().from(jobs).where(eq(jobs.id, id));
       if (!existing) return json({ error: "Job not found" }, { status: 404 });
@@ -1482,7 +1483,7 @@ export default async (req: Request, context: Context) => {
         })
         .from(jobs)
         .innerJoin(customers, eq(jobs.customerId, customers.id))
-        .where(inArray(jobs.id, ids));
+        .where(and(inArray(jobs.id, ids), ownJobsOnly ? eq(jobs.assignedTo, account.id) : undefined));
       const byId = new Map(rows.map((row) => [row.id, row]));
       const stops = ids.map((id) => byId.get(id)).filter(Boolean).map((row) => {
         const item = row!;
@@ -1731,7 +1732,7 @@ export default async (req: Request, context: Context) => {
     // read it back — or copy it into its own phone when no provider is set up.
     const confirmationMatch = path.match(/^jobs\/(\d+)\/confirmation$/);
     if (confirmationMatch && (method === "GET" || method === "POST")) {
-      if (!allows("jobs")) return denied("jobs");
+      if (allows("job_payment_links") || !allows("jobs")) return denied("jobs");
       const jobId = Number(confirmationMatch[1]);
       const detail = await loadJob(jobId);
       if (!detail) return json({ error: "Job not found" }, { status: 404 });
@@ -3226,11 +3227,15 @@ export default async (req: Request, context: Context) => {
       if (ownJobsOnly && job.job.assignedTo !== account.id) {
         return denied("a job assigned to somebody else");
       }
+      if (allows("job_payment_links")) {
+        return json({ ...job, payments: [], notifications: [], events: [], items: [] });
+      }
       return json(job);
     }
 
     // --- Update a job (status / assignment / notes) ---------------------
     if (jobMatch && method === "PATCH") {
+      if (allows("job_payment_links")) return denied("updating jobs");
       if (!allows("jobs")) return denied("the job board");
       const id = Number(jobMatch[1]);
       const body = (await req.json().catch(() => ({}))) as {
@@ -3495,6 +3500,7 @@ export default async (req: Request, context: Context) => {
     // --- Add a note to a job --------------------------------------------
     const noteMatch = path.match(/^jobs\/(\d+)\/notes$/);
     if (noteMatch && method === "POST") {
+      if (allows("job_payment_links")) return denied("updating job notes");
       if (!allows("jobs")) return denied("jobs");
       const id = Number(noteMatch[1]);
       const body = (await req.json().catch(() => ({}))) as { message?: string };
