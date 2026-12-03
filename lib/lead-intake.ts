@@ -728,6 +728,8 @@ export async function ingestLead(draft: DraftLead): Promise<IngestResult> {
     }
   }
 
+  const { alertOwnerPhone } = await import("./owner-push.js").catch(() => ({ alertOwnerPhone: async () => console.warn("Phone alert module unavailable") }));
+  await alertOwnerPhone("A new lead is ready for follow-up.", "leads");
   return { lead, customer: customer || null, customerCreated, alreadyImported: false };
 }
 
