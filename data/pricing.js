@@ -313,10 +313,11 @@ window.DCA_PRICING = Object.freeze({
       kind: "move",
       name: "Complete Turnover",
       price: 549,
-      summary: "Whole-property turnover cleaning with professional carpet extraction.",
+      summary: "Whole-property turnover cleaning with up to 3 carpeted rooms and 10 air vents on one system.",
       includes: Object.freeze([
         "Everything in Deep Clean",
-        "Professional carpet hot-water extraction",
+        "Professional carpet hot-water extraction, up to 3 standard rooms",
+        "Air duct vent cleaning, up to 10 vents on one system; furnace cleaning optional at $60",
         "Carpet deodorizer",
         "Closet cleaning",
         "Detailed floor edges and corners",
