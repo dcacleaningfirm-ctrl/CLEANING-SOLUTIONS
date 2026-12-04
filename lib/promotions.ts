@@ -118,7 +118,7 @@ export const PROMOTIONS: readonly Promotion[] = Object.freeze([
     name: "Complete Turnover",
     price: 549,
     path: "/move599",
-    summary: "Whole-property turnover cleaning with professional carpet extraction."
+    summary: "Whole-property turnover cleaning with up to 3 carpeted rooms and 10 air vents on one system; optional furnace cleaning $60."
   }
 ] as const);
 
