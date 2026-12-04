@@ -29,6 +29,7 @@ import { emailKey, phoneKey, displayPhone } from "./customer-import.js";
 import { recordConsentFromForm } from "./marketing-store.js";
 import { splitName } from "./clover-customers.js";
 import { looksLikeEmail, normalizePhone } from "./notify.js";
+import { pilotQuote } from "../assets/grow-pilot-offers.mjs";
 import { specificLeadSource } from "./lead-source.js";
 
 // --- Vocabulary -----------------------------------------------------------
@@ -317,10 +318,17 @@ export function quickEstimateAdapter(
   data: Record<string, unknown>,
   meta: { sourceRef?: string | null; submittedAt?: Date | null; formName?: string | null } = {}
 ): DraftLead {
-  const promotionName = meaningful(data.promotion_name, 200);
-  const promotionCode = meaningful(data.promotion_code, 60);
-  const breakdown = meaningful(data.estimate_breakdown, 2000);
-  const selectedAddOns = meaningful(
+  const submittedAt = meta.submittedAt || new Date();
+  const requestedCode = meaningful(data.promotion_code, 60);
+  const pilot = pilotQuote(
+    requestedCode,
+    data.selected_add_ons === "Furnace cleaning",
+    submittedAt.getTime()
+  );
+  const promotionName = pilot?.expired ? null : pilot?.name || meaningful(data.promotion_name, 200);
+  const promotionCode = pilot?.expired ? null : requestedCode;
+  const breakdown = pilot?.scope || meaningful(data.estimate_breakdown, 2000);
+  const selectedAddOns = pilot ? (pilot.furnace && !pilot.expired ? "Furnace cleaning" : null) : meaningful(
     data.selected_add_ons ?? data.add_ons ?? data.addons ?? data["add-ons"],
     300
   );
@@ -342,8 +350,8 @@ export function quickEstimateAdapter(
     delete quantities["Promotion quantity"];
   }
 
-  const totalCents = moneyToCents(meaningful(data.planning_estimate) || 0);
-  const subtotalCents = subtotalFromBreakdown(breakdown) || totalCents;
+  const totalCents = pilot ? pilot.totalCents : moneyToCents(meaningful(data.planning_estimate) || 0);
+  const subtotalCents = pilot ? totalCents : subtotalFromBreakdown(breakdown) || totalCents;
 
   const name = text(data.customer_name, 120) || "";
   const parts = name ? splitName(name) : { firstName: "", lastName: "" };
@@ -365,6 +373,7 @@ export function quickEstimateAdapter(
     serviceArea.note,
     `Service-area match: ${serviceArea.match}`,
     propertyDetails || null,
+    pilot?.expired ? "Grow offer expired before this request. Confirm current pricing." : null,
     longText(data.job_description, 3000),
     longText(data.customer_notes, 2000),
     meaningful(data.notes, 1000),
@@ -378,7 +387,7 @@ export function quickEstimateAdapter(
     source: text(data.utm_source, 80)?.toLowerCase() === "bbb" ? "bbb" : "website",
     sourceRef: meta.sourceRef || null,
     formName: meta.formName || "quick-estimate",
-    campaign: text(data.utm_campaign, 120) || "Website Special",
+    campaign: pilot ? "Grow Customer Pilot" : text(data.utm_campaign, 120) || "Website Special",
     status: "new",
 
     customerName: name || null,
@@ -409,7 +418,7 @@ export function quickEstimateAdapter(
     // what the consent record says it came from.
     smsMarketingConsentSource: "Booking Form",
 
-    submittedAt: meta.submittedAt || new Date(),
+    submittedAt,
     raw: data as Record<string, unknown>
   };
 }
