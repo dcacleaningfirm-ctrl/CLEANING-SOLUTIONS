@@ -20,8 +20,8 @@ window.DCA_PRICING = Object.freeze({
   }),
   treatments: Object.freeze({
     deepCleaning: Object.freeze({ label: "Heavy-soil pre-treatment", price: 95.00 }),
-    dryerVent: Object.freeze({ label: "Dryer vent cleaning — on its own", price: 115.00 }),
-    dryerVentAddOn: Object.freeze({ label: "Dryer vent cleaning — added to air duct cleaning", price: 70.00 }),
+    dryerVent: Object.freeze({ label: "Dryer vent cleaning — on its own", price: 140.00 }),
+    dryerVentAddOn: Object.freeze({ label: "Dryer vent cleaning — added to air duct cleaning", price: 60.00 }),
     sanitizer: Object.freeze({ label: "Sanitizer application", price: 45.00 }),
     antimicrobial: Object.freeze({ label: "Antimicrobial treatment", price: 85.00 }),
     petTreatment: Object.freeze({ label: "Pet enzyme treatment — small home", price: 65.00, maxPrice: 120.00, priceDisplay: "Small home $65 · Medium home $80 · Larger home $120" }),
@@ -207,26 +207,6 @@ window.DCA_PRICING = Object.freeze({
       includes: Object.freeze(["Shampoo treatment", "Deodorizer"]),
       terms: Object.freeze([
         "Covers up to 10 carpeted areas at one residential address in a single visit. Additional areas are added at the catalog rate per area.",
-        "Shampoo treatment and deodorizer are included in the special at no extra charge.",
-        "Areas are counted by the published rules: a standard room is 1 area, a large master bedroom is 2, stairs are 1, a landing is 1, and walk-in closets are free with service.",
-        "Applies to residential addresses inside the published service area and cannot be combined with another offer.",
-        "Request it with the quote form or mention the code on the phone. The promotional rate is confirmed with the rest of the scope before work begins."
-      ])
-    }),
-    Object.freeze({
-      code: "CARPET431",
-      kind: "carpet",
-      name: "Whole-home carpet cleaning special",
-      price: 431.00,
-      includedAreas: 12,
-      /* This special publishes its own regular price rather than taking the
-         catalog's per-area rate × 12. It is stated here exactly as it is
-         advertised so the saving on the page is the advertised saving. */
-      regularPrice: 526.06,
-      summary: "Up to 12 carpeted areas, with shampoo treatment and deodorizer included.",
-      includes: Object.freeze(["Shampoo treatment", "Deodorizer"]),
-      terms: Object.freeze([
-        "Covers up to 12 carpeted areas at one residential address in a single visit. Additional areas are added at the catalog rate per area.",
         "Shampoo treatment and deodorizer are included in the special at no extra charge.",
         "Areas are counted by the published rules: a standard room is 1 area, a large master bedroom is 2, stairs are 1, a landing is 1, and walk-in closets are free with service.",
         "Applies to residential addresses inside the published service area and cannot be combined with another offer.",
