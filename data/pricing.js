@@ -272,7 +272,7 @@ window.DCA_PRICING = Object.freeze({
       code: "MOVE249",
       kind: "move",
       name: "Essential Clean",
-      price: 249.00,
+      price: 150,
       summary: "Standard turnover cleaning for an empty home or apartment.",
       includes: Object.freeze([
         "Kitchen surfaces, counters and sinks",
@@ -283,7 +283,7 @@ window.DCA_PRICING = Object.freeze({
         "Baseboard spot cleaning"
       ]),
       terms: Object.freeze([
-        "The $249.00 figure is a starting price and planning estimate for an empty home or apartment needing standard turnover cleaning.",
+        "The $150.00 figure is a starting price and planning estimate for an empty home or apartment needing standard turnover cleaning.",
         "Final pricing depends on property size, condition, requested services and inspection or scope confirmation.",
         "Applies to residential addresses inside the published service area and cannot be combined with another offer."
       ])
@@ -292,7 +292,7 @@ window.DCA_PRICING = Object.freeze({
       code: "MOVE399",
       kind: "move",
       name: "Deep Clean",
-      price: 399.00,
+      price: 299,
       summary: "Detailed turnover cleaning for properties needing extra attention.",
       includes: Object.freeze([
         "Everything in Essential Clean",
@@ -303,7 +303,7 @@ window.DCA_PRICING = Object.freeze({
         "Detailed kitchen and bathroom cleaning"
       ]),
       terms: Object.freeze([
-        "The $399.00 figure is a starting price and planning estimate for an empty home or apartment needing detailed turnover cleaning.",
+        "The $299.00 figure is a starting price and planning estimate for an empty home or apartment needing detailed turnover cleaning.",
         "Final pricing depends on property size, condition, requested services and inspection or scope confirmation.",
         "Applies to residential addresses inside the published service area and cannot be combined with another offer."
       ])
@@ -312,7 +312,7 @@ window.DCA_PRICING = Object.freeze({
       code: "MOVE599",
       kind: "move",
       name: "Complete Turnover",
-      price: 599.00,
+      price: 549,
       summary: "Whole-property turnover cleaning with professional carpet extraction.",
       includes: Object.freeze([
         "Everything in Deep Clean",
@@ -323,7 +323,7 @@ window.DCA_PRICING = Object.freeze({
         "Final ready-for-occupancy cleaning"
       ]),
       terms: Object.freeze([
-        "The $599.00 figure is a starting price and planning estimate for an empty home or apartment needing complete turnover cleaning.",
+        "The $549.00 figure is a starting price and planning estimate for an empty home or apartment needing complete turnover cleaning.",
         "Final pricing depends on property size, condition, requested services and inspection or scope confirmation.",
         "Applies to residential addresses inside the published service area and cannot be combined with another offer."
       ])
