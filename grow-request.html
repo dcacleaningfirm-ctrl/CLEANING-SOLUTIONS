@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Request Your Customer Special | DCA Cleaning Solutions</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/grow-pilot-request.mjs"></script>
+</head>
+<body>
+  <main class="container section">
+    <p class="eyebrow">DCA Cleaning Solutions</p>
+    <h1 id="offer-name">Request your customer special</h1>
+    <p id="offer-status" role="status"></p>
+    <noscript><p>Please enable JavaScript to request this special, or call the office to book.</p></noscript>
+    <form class="estimate-form form-card" id="grow-request" name="quick-estimate" method="POST" action="/thank-you" netlify-honeypot="bot-field" hidden>
+      <input type="hidden" name="form-name" value="quick-estimate">
+      <input type="hidden" name="promotion_code">
+      <input type="hidden" name="selected_add_ons">
+      <p class="honeypot"><label>Do not fill this out <input name="bot-field"></label></p>
+      <p id="offer-scope"></p>
+      <p>Dryer vent repairs are excluded. Request this offer by January 10, 2027.</p>
+      <p id="furnace-option" hidden><label><input type="checkbox" id="furnace"> Add furnace cleaning for <span id="furnace-fee"></span></label></p>
+      <p aria-live="polite"><strong id="offer-total"></strong> <span id="offer-fee"></span></p>
+      <p>Limited same-day and next-day appointments are available daily, depending on your location. Choose your preferred date and arrival window. Our office will confirm availability and contact you about the deposit.</p>
+      <div class="field-grid">
+        <div class="field"><label for="name">Name</label><input id="name" name="customer_name" autocomplete="name" required></div>
+        <div class="field"><label for="phone">Phone</label><input id="phone" name="phone" type="tel" autocomplete="tel" required></div>
+        <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email"></div>
+        <div class="field field-full"><label for="address">Service address</label><input id="address" name="service_address" autocomplete="street-address" required></div>
+        <div class="field"><label for="city">City</label><input id="city" name="city" autocomplete="address-level2" required></div>
+        <div class="field"><label for="zip">ZIP code</label><input id="zip" name="zip_code" autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{5}(-[0-9]{4})?" required></div>
+        <div class="field"><label for="date">Preferred date</label><input id="date" name="preferred_date" type="date" required></div>
+        <div class="field"><label for="time">Preferred arrival window</label><select id="time" name="preferred_time" required>
+          <option value="">Choose a window</option>
+          <option>Morning (9:45 AM–noon)</option>
+          <option>Afternoon (1:30–3:30 PM)</option>
+          <option>Late afternoon (4:00–6:00 PM)</option>
+        </select></div>
+        <div class="field field-full"><label for="notes">Anything we should know?</label><textarea id="notes" name="customer_notes"></textarea></div>
+        <div class="field field-full"><label class="consent-check"><input type="checkbox" name="terms_acknowledged" value="Yes" required><span>I understand the office must confirm my appointment and that the <a href="/service-terms">service terms</a> apply.</span></label></div>
+      </div>
+      <p>We'll contact you about this request. No payment is taken here.</p>
+      <button class="button button-dark" type="submit">Request appointment</button>
+    </form>
+    <p>Questions? Call <a href="tel:4704853123">(470) 485-3123</a>.</p>
+  </main>
+</body>
+</html>
