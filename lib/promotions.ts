@@ -73,14 +73,6 @@ export const PROMOTIONS: readonly Promotion[] = Object.freeze([
     summary: "Up to 10 carpeted areas, with shampoo treatment and deodorizer."
   },
   {
-    code: "CARPET431",
-    kind: "carpet",
-    name: "Whole-home carpet cleaning special",
-    price: 431,
-    path: "/carpet431",
-    summary: "Up to 12 carpeted areas, with shampoo treatment and deodorizer."
-  },
-  {
     code: "DUCT299",
     kind: "duct",
     name: "Whole-home air duct cleaning special",
