@@ -100,7 +100,7 @@ export const PROMOTIONS: readonly Promotion[] = Object.freeze([
     code: "MOVE249",
     kind: "move",
     name: "Essential Clean",
-    price: 249,
+    price: 150,
     path: "/move249",
     summary: "Standard turnover cleaning for an empty home or apartment."
   },
@@ -108,7 +108,7 @@ export const PROMOTIONS: readonly Promotion[] = Object.freeze([
     code: "MOVE399",
     kind: "move",
     name: "Deep Clean",
-    price: 399,
+    price: 299,
     path: "/move399",
     summary: "Detailed turnover cleaning for properties needing extra attention."
   },
@@ -116,7 +116,7 @@ export const PROMOTIONS: readonly Promotion[] = Object.freeze([
     code: "MOVE599",
     kind: "move",
     name: "Complete Turnover",
-    price: 599,
+    price: 549,
     path: "/move599",
     summary: "Whole-property turnover cleaning with professional carpet extraction."
   }
