@@ -1,3 +1,5 @@
+/move-in-move-out-cleaning /move-cleaning-specials 302!
+/move-in-move-out-cleaning.html /move-cleaning-specials 302!
 # Netlify evaluates these top to bottom, and an unforced rule does NOT fire
 # when a real file already exists at the requested path. That is why the old
 # /privacy-policy 301 never took effect: privacy-policy.html was still on disk,
