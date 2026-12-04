@@ -8,9 +8,16 @@ export const config = { schedule: "*/5 * * * *" };
 export default async function () {
   const cfg = settings(process.env);
   if (!cfg) return;
+  // A provider can acknowledge HTTP delivery before checking the shared secret.
+  // Replay only the explicitly selected test job, preserving its original receipt.
+  const replay = cfg.mode === "test" && process.env.CEO_HERO_REPLAY_TEST_JOB_ID === String(cfg.testId);
+  const replayEligible = sql`exists (select 1 from job_events e where e.job_id = ${jobs.id}
+      and e.kind = 'ceo_hero_received') and not exists
+      (select 1 from job_events e where e.job_id = ${jobs.id}
+       and e.kind in ('ceo_hero_test_replay_received', 'ceo_hero_test_replay_attempted'))`;
   const eligible = and(eq(jobs.status, "completed"), gte(jobs.completedAt, cfg.since),
     cfg.mode === "test" ? eq(jobs.id, cfg.testId) : ne(jobs.id, cfg.testId),
-    sql`not exists (select 1 from job_events e where e.job_id = ${jobs.id}
+    replay ? replayEligible : sql`not exists (select 1 from job_events e where e.job_id = ${jobs.id}
       and (e.kind in ('ceo_hero_received', 'ceo_hero_skipped')
         or (e.kind = 'ceo_hero_retry' and e.created_at > now() - interval '30 minutes')))`);
   const candidates = await db.select({ id: jobs.id }).from(jobs).where(eligible).orderBy(asc(jobs.completedAt)).limit(8);
@@ -26,7 +33,11 @@ export default async function () {
       if (body) {
         let received = false;
         try { received = await deliver(cfg, body); } catch { /* Retry without logging private request data. */ }
-        kind = received ? "ceo_hero_received" : "ceo_hero_retry";
+        if (replay) {
+          kind = received ? "ceo_hero_test_replay_received" : "ceo_hero_test_replay_attempted";
+        } else {
+          kind = received ? "ceo_hero_received" : "ceo_hero_retry";
+        }
       }
       await tx.insert(jobEvents).values({ jobId: candidate.id, kind,
         message: `CEO Hero ${cfg.mode}: ${kind} (dca-job-${candidate.id}-complete)` });
