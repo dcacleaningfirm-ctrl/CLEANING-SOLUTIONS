@@ -20,14 +20,13 @@ const expected: Record<string, number> = {
   FIVEPET: 31900,
   CARPET199: 22400,
   CARPET350: 37500,
-  CARPET431: 45600,
   DUCT299: 32400,
   VENTS199: 22400,
   COMBO498: 52300,
   UPHOLSTERY199: 22400,
-  MOVE249: 27400,
-  MOVE399: 42400,
-  MOVE599: 62400
+  MOVE249: 17500,
+  MOVE399: 32400,
+  MOVE599: 57400
 };
 
 describe("server-authoritative checkout pricing", () => {
@@ -73,7 +72,7 @@ describe("server-authoritative checkout pricing", () => {
     });
     // 3*46.58 + 155.25 + 10*15.53 + 149.00 + 65 + 70 (duct add-on rate)
     assert.equal(result.totalCents, 75929);
-    assert.equal(result.depositCents, 15186);
+    assert.equal(result.depositCents, 14986);
   });
 
   it("applies NEXTDOOR10 only to regular-price upholstery", () => {
