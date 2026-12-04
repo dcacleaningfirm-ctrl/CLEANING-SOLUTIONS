@@ -3,6 +3,7 @@
   var root = document.getElementById("view-commercial");
   if (!root) return;
   var accounts = [], orders = [], active = null;
+  var volumeRates = [["1-bedroom carpet",95,80,75],["2-bedroom carpet",125,105,95],["3-bedroom carpet",150,130,120],["4-bedroom carpet",185,160,145],["Heavy carpet restoration",300,250,225],["Vents and returns",185,160,145],["Complete duct cleaning",350,300,275],["1-bedroom turnover",160,145,135],["2-bedroom turnover",185,170,160],["3-bedroom turnover",225,205,190]];
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var dollars = function (n) { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format((Number(n) || 0) / 100); };
   var get = function (id) { return document.getElementById(id); };
@@ -42,6 +43,7 @@
         '<div class="card"><h2>New vendor order</h2><form id="commercial-order-form" class="commercial-form">' +
         '<label>Company<select id="co-account" required></select></label><label>Vendor work order / PO<input id="co-reference" required maxlength="120"></label>' +
         '<label>Property / service address<input id="co-address" required maxlength="250"></label><label>Booked DCA job<select id="co-job"><option value="">Link after booking</option></select></label>' +
+        '<label>Volume service<select id="co-volume-service"><option value="">Manual quote</option>' + volumeRates.map(function(r,i){return '<option value="'+i+'">'+esc(r[0])+'</option>';}).join("") + '</select></label><label>Committed units<input id="co-volume-count" type="number" min="1" step="1" value="1"></label><button type="button" class="btn btn-ghost" id="co-volume-apply">Calculate volume quote</button><p id="co-volume-note" role="status"></p>' +
         '<label>Quoted amount ($)<input id="co-quote" type="number" min="0" step=".01" value="0"></label><label>Service details<textarea id="co-details" required maxlength="2000"></textarea></label>' +
         '<button class="btn btn-primary">Record order</button></form></div>' +
         '<div class="card"><h2>Vendor order history</h2><div class="commercial-form"><label>Company<select id="co-filter"></select></label>' +
@@ -83,6 +85,17 @@
             "<h3>Payments</h3>" + list(p.payments, function(m){return "#" + m.id + " · " + dollars(m.amountCents) + " · " + esc(m.status);});
         } catch (e) { handleError(e); }
       });
+      function calculateVolume() {
+        var selected = val("co-volume-service"), count = Number(val("co-volume-count"));
+        if (selected === "") return;
+        if (!Number.isSafeInteger(count) || count < 1) { get("co-volume-note").textContent = "Enter a positive whole number of committed units."; return; }
+        var row = volumeRates[Number(selected)], rate = row[count >= 15 ? 3 : count >= 5 ? 2 : 1];
+        get("co-quote").value = (count * rate).toFixed(2);
+        get("co-volume-note").textContent = row[0] + ": " + count + " units × $" + rate + ". Confirm scope and applicable fees before saving.";
+      }
+      get("co-volume-apply").addEventListener("click", calculateVolume);
+      get("co-volume-service").addEventListener("change", calculateVolume);
+      get("co-volume-count").addEventListener("input", calculateVolume);
       get("commercial-order-form").addEventListener("submit", addOrder);
       get("co-account").addEventListener("change", loadJobChoices);
       get("co-filter").addEventListener("change", showOrders);
