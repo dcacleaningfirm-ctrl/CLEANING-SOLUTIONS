@@ -72,8 +72,8 @@
         <h2 id="hvac-service-fee">Book on-site HVAC troubleshooting</h2>
         <p>We know how important your family’s comfort is. We aim to get a technician to you within 2 hours of receiving your service request, subject to technician and route availability. Every service request is different, so estimated arrival times vary. We appreciate your understanding.</p>
         <ul>
-          <li><strong>Monday through Saturday, 8 a.m. to 6 p.m. Eastern: $145 deposit during regular hours.</strong></li>
-          <li><strong>After-hours emergency visits starting from 7:30 to 10:00 p.m. Eastern: $210 deposit.</strong></li>
+          <li><strong>Monday through Saturday, 8 a.m. to 6 p.m. Eastern: $150.80 deposit during regular hours.</strong></li>
+          <li><strong>After-hours emergency visits starting from 7:30 to 10:00 p.m. Eastern: $218.40 deposit.</strong></li>
         </ul>
         <p>The deposit covers the full on-site inspection and troubleshooting fee. If you approve the repair, DCA Cleaning Solutions credits your full deposit toward the repair cost. If you decline, the deposit covers the inspection and troubleshooting performed.</p>
         <p><strong>Required parts are included in the repair rate.</strong> The troubleshooting deposit covers the diagnostic visit only. After troubleshooting, DCA Cleaning Solutions will quote the repair rate, including any required parts, for your approval.</p>
@@ -141,12 +141,12 @@
         const [date, time] = value.split('T');
         if (!time) return null;
 
-        if (time >= '19:30' && time <= '22:00') return { amount: 210, service: 'After-hours emergency' };
+        if (time >= '19:30' && time <= '22:00') return { amount: 218.40, service: 'After-hours emergency' };
 
         const isSunday = new Date(date + 'T00:00:00Z').getUTCDay() === 0;
         const isThanksgivingClosure = date === '2026-11-26';
         if (!isSunday && !isThanksgivingClosure && time >= '08:00' && time < '18:00') {
-          return { amount: 145, service: 'Standard' };
+          return { amount: 150.80, service: 'Standard' };
         }
 
         return { amount: null, service: 'Outside regular hours' };
@@ -157,7 +157,7 @@
         deposit.textContent = visit
           ? (visit.amount === null
             ? 'DCA will confirm availability and the deposit for this time.'
-            : visit.service + ' deposit: $' + visit.amount + '. DCA confirms the final rate based on the approved time.')
+            : visit.service + ' deposit: $' + visit.amount.toFixed(2) + '. DCA confirms the final rate based on the approved time.')
           : 'Select a time to see the deposit.';
       }
 
