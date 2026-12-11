@@ -23,8 +23,9 @@ import {
 
 test("the room count selects the published 3-, 4-, and 5-area offers", () => {
   assert.equal(carpetPromotionFor(3)?.code, "CARPET119");
-  assert.equal(carpetPromotionFor(4)?.code, "CARPET159");
-  assert.equal(carpetPromotionFor(5)?.code, "CARPET199");
+  assert.equal(carpetPromotionFor(4)?.code, "FIVESTEAM");
+  assert.equal(carpetPromotionFor(5)?.code, "FIVESTEAM");
+  assert.equal(carpetPromotionFor(12), null);
 });
 
 test("the guided booking interview continues when the AI service is unavailable", () => {

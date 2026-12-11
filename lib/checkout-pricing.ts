@@ -17,8 +17,8 @@ const SERVICES = Object.freeze({
 
 const TREATMENTS = Object.freeze({
   deepCleaning: 95.00,
-  dryerVent: 115.00,
-  dryerVentAddOn: 70.00,
+  dryerVent: 175.00,
+  dryerVentAddOn: 60.00,
   sanitizer: 45.00,
   antimicrobial: 85.00,
   petTreatment: 65.00,
@@ -45,7 +45,6 @@ const SPECIAL_RULES: Record<string, {
   FIVEPET: { kind: "carpet", includedAreas: 5 },
   CARPET199: { kind: "carpet", includedAreas: 5 },
   CARPET350: { kind: "carpet", includedAreas: 10 },
-  CARPET431: { kind: "carpet", includedAreas: 12 },
   DUCT299: { kind: "duct-units", includedUnits: 1, additionalUnitPrice: 199, additionalUnitFrom: 3, maxUnits: 3 },
   VENTS199: { kind: "duct-vents", includedVents: 10 },
   COMBO498: { kind: "combo", includedAreas: 5, includedUnits: 1 },
@@ -195,7 +194,7 @@ function priceGeneral(input: CheckoutPricingInput): CheckoutPricingResult {
   }
 
   for (const key of treatments) {
-    const rate = key === "dryerVent" && quantities.air_vents > 0 ? TREATMENTS.dryerVentAddOn : TREATMENTS[key as keyof typeof TREATMENTS];
+    const rate = key === "dryerVent" && Object.values(quantities).some((quantity) => quantity > 0) ? TREATMENTS.dryerVentAddOn : TREATMENTS[key as keyof typeof TREATMENTS];
     total += rate;
     detail.push(key);
   }
