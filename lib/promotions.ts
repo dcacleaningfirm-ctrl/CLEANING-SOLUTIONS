@@ -54,6 +54,14 @@ export const PROMOTIONS: readonly Promotion[] = Object.freeze([
     summary: "Up to 5 carpeted areas plus one HVAC system in one appointment."
   },
   {"code": "FIVESTEAM", "kind": "carpet", "name": "5-room steam cleaning", "price": 159, "summary": "$184 total including the environmental fee for up to five standard rooms, with fiber rinse and deodorizer.", "path": "/quote?code=FIVESTEAM"},
+  {
+    code: "FIVEDRY229",
+    kind: "carpet",
+    name: "5-room steam cleaning + dryer vent",
+    price: 204,
+    summary: "$229 total with the environmental fee, for up to five standard carpeted rooms and one accessible dryer vent. Repairs and parts are not included.",
+    path: "/quote?code=FIVEDRY229"
+  },
   {"code": "FIVEDEEP", "kind": "carpet", "name": "5-room deep cleaning (+$75)", "price": 234, "summary": "Shampoo, fiber rinse and deodorizer at 600 PSI and 180°F.", "path": "/quote?code=FIVEDEEP"},
   {"code": "FIVEPET", "kind": "carpet", "name": "5-room deep cleaning with pet treatment (+$135)", "price": 294, "summary": "Shampoo, fiber rinse, deodorizer and enzyme treatment for pet urine and odor control at 600 PSI and 210°F.", "path": "/quote?code=FIVEPET"},
   {
