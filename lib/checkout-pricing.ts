@@ -41,6 +41,7 @@ const SPECIAL_RULES: Record<string, {
   CARPET119: { kind: "carpet", includedAreas: 3 },
   CARPET159: { kind: "carpet", includedAreas: 4 },
   FIVESTEAM: { kind: "carpet", includedAreas: 5 },
+  FIVEDRY229: { kind: "carpet", includedAreas: 5 },
   FIVEDEEP: { kind: "carpet", includedAreas: 5 },
   FIVEPET: { kind: "carpet", includedAreas: 5 },
   CARPET199: { kind: "carpet", includedAreas: 5 },
@@ -131,6 +132,7 @@ function priceSpecial(code: string, q: Record<string, unknown>): CheckoutPricing
     detail.push("Flat published promotional rate");
   }
 
+  if (code === "FIVEDRY229") detail.push("cleaning of one accessible dryer vent included; repairs and parts excluded");
   detail.push("$25 environmental fee");
   const totalCents = cents(total) + CHECKOUT_ENVIRONMENTAL_FEE_CENTS;
   return {

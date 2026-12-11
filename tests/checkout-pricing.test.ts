@@ -16,6 +16,7 @@ const expected: Record<string, number> = {
   CARPET119: 14400,
   CARPET159: 18400,
   FIVESTEAM: 18400,
+  FIVEDRY229: 22900,
   FIVEDEEP: 25900,
   FIVEPET: 31900,
   CARPET199: 22400,
@@ -63,6 +64,20 @@ describe("server-authoritative checkout pricing", () => {
     const result = calculateCheckout({ orderMode: "general", quantities: { carpet_rooms: 3 }, treatments: ["dryerVent"] });
     assert.equal(result.totalCents, 22474);
     assert.equal(result.depositCents, 4495);
+  });
+
+  it("includes one dryer vent without a separate fee or duplicate treatment", () => {
+    const result = calculateCheckout({ orderMode: "special", promotionCode: "FIVEDRY229", quantities: { carpet_rooms: 5 }, treatments: ["dryerVent"] });
+    assert.equal(result.totalCents, 22900);
+    assert.equal(result.depositCents, 4580);
+    assert.equal(result.quantities.carpet_rooms, 5);
+    assert.match(result.serviceDetail, /one accessible dryer vent included; repairs and parts excluded/);
+  });
+
+  it("prices any additional carpet area transparently on the bundle", () => {
+    const result = calculateCheckout({ orderMode: "special", promotionCode: "FIVEDRY229", quantities: { carpet_rooms: 6 } });
+    assert.equal(result.totalCents, 27558);
+    assert.equal(result.depositCents, 5512);
   });
 
   it("prices DUCT299 3 systems with one environmental fee", () => {

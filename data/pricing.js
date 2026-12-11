@@ -180,6 +180,21 @@ window.DCA_PRICING = Object.freeze({
       ])
     }),
     Object.freeze({"code": "FIVESTEAM", "kind": "carpet", "name": "5-room steam cleaning", "price": 159, "summary": "Steam cleaning for up to five standard carpeted rooms, with fiber rinse and deodorizer.", "includedAreas": 5, "includes": ["Up to five standard carpeted rooms", "Fiber rinse", "Deodorizer"], "terms": ["$184 total for the covered scope, including the $25 environmental fee. The 20% deposit is $36.80.", "One residential address in a single visit. Oversized rooms may count as two areas. Additional areas and optional treatments cost extra.", "Cannot be combined with another offer."]}),
+    Object.freeze({
+      code: "FIVEDRY229",
+      kind: "carpet",
+      name: "5-room steam cleaning + dryer vent",
+      price: 204,
+      includedAreas: 5,
+      summary: "Up to five standard carpeted rooms and one accessible dryer vent, cleaned in one visit.",
+      includes: Object.freeze(["Steam cleaning for up to five standard rooms", "Fiber rinse and deodorizer", "Cleaning of one accessible dryer vent"]),
+      terms: Object.freeze([
+        "$229 total for the covered scope, including the $25 environmental fee. The 20% deposit is $45.80.",
+        "One residential address in a single visit. Oversized carpeted rooms may count as two areas; additional areas and optional treatments cost extra.",
+        "One safely accessible dryer vent only. Dryer vent repairs and parts are not included.",
+        "Cannot be combined with another offer."
+      ])
+    }),
     Object.freeze({"code": "FIVEDEEP", "kind": "carpet", "name": "5-room deep cleaning (+$75)", "price": 234, "summary": "Shampoo, fiber rinse and deodorizer at 600 PSI and 180°F.", "includedAreas": 5, "includes": ["Shampoo, fiber rinse and deodorizer at 600 PSI and 180°F."], "terms": ["A $25 environmental fee applies per order."]}),
     Object.freeze({"code": "FIVEPET", "kind": "carpet", "name": "5-room deep cleaning with pet treatment (+$135)", "price": 294, "summary": "Shampoo, fiber rinse, deodorizer and enzyme treatment for pet urine and odor control at 600 PSI and 210°F.", "includedAreas": 5, "includes": ["Shampoo, fiber rinse, deodorizer and enzyme treatment for pet urine and odor control at 600 PSI and 210°F."], "terms": ["A $25 environmental fee applies per order."]}),
     Object.freeze({
