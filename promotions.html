@@ -20,15 +20,21 @@
     .offers-overview{padding:2rem 0;background:#f7f4ec}
     .offers-overview h2{margin:0 0 .35rem;font-size:clamp(1.6rem,3vw,2.35rem)}
     .offers-overview-intro{margin:0 0 1.25rem;color:#4b5563}
-    .offers-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.85rem}
+    .offers-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.85rem}
     .offer-tile{display:flex;flex-direction:column;min-width:0;padding:1rem;border:1px solid #d8bd72;border-radius:14px;background:#fff;box-shadow:0 5px 18px rgba(18,18,18,.07)}
     .offer-tile .offer-price{margin:0;color:#a46f00;font-size:1.7rem;font-weight:800;line-height:1}
-    .offer-tile h3{margin:.55rem 0 .35rem;font-size:1rem;line-height:1.25}
+    .offer-tile h4{margin:.55rem 0 .35rem;font-size:1rem;line-height:1.25}
     .offer-tile p{margin:0 0 .8rem;font-size:.88rem;line-height:1.4;color:#4b5563}
     .offer-tile .button{margin-top:auto;width:100%;padding:.7rem .6rem;text-align:center}
-    .offer-code{display:block;margin-top:.55rem;font-size:.72rem;font-weight:700;letter-spacing:.06em;color:#6b7280}
+    .offer-nav{display:flex;flex-wrap:wrap;gap:.55rem;margin-bottom:1.6rem}
+    .offer-nav a{padding:.5rem .8rem;border:1px solid #b59337;border-radius:100px;color:#292114;background:#fff}
+    .offer-group{margin:0 0 1.6rem}
+    .offer-group > h3{margin:0 0 .65rem;scroll-margin-top:6rem}
+    .offer-tile .offer-deposit{margin:.4rem 0 .6rem;color:#3b3322;font-weight:700}
+    .offer-details > summary{cursor:pointer;font-weight:700;font-size:1.15rem}
+    .offer-details > .split-grid{margin-top:1rem}
     @media(max-width:980px){.offers-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-    @media(max-width:640px){.page-hero{padding:2rem 0}.page-hero p:not(.eyebrow){display:none}.offers-overview{padding:1.25rem 0}.offers-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}.offer-tile{padding:.8rem}.offer-tile .offer-price{font-size:1.45rem}.offer-tile h3{font-size:.92rem}.offer-tile p{font-size:.8rem}}
+    @media(max-width:640px){.page-hero{padding:2rem 0}.page-hero p:not(.eyebrow){display:none}.offers-overview{padding:1.25rem 0}.offers-grid{grid-template-columns:minmax(0,1fr);gap:.65rem}.offer-tile{padding:.8rem}.offer-tile .offer-price{font-size:1.45rem}.offer-tile h4{font-size:.92rem}.offer-tile p{font-size:.8rem}}
   </style>
 </head>
 <body>
@@ -45,37 +51,131 @@
     <section class="page-hero">
       <div class="container">
         <p class="eyebrow eyebrow-light">Current promotions</p>
-        <h1>See every DCA special at a glance.</h1>
-        <p>This page is the only place any of our offers are defined. The codes, the prices, the inclusions and the terms on every other page on this site are read from the same records you see here, so a banner cannot advertise a number the terms do not support. Each one has a button that carries its code straight onto your request.</p>
-        <p><a class="button button-light" href="/move-cleaning-specials">See Move-In / Move-Out packages from $249</a></p>
+        <h1>Cleaning specials you can book online.</h1>
+        <p>See what’s included, what it costs, and what’s due to book.</p>
       </div>
     </section>
 
 
     <section class="offers-overview" aria-labelledby="all-specials-title">
       <div class="container">
-        <p class="eyebrow">Choose your special</p>
-        <h2 id="all-specials-title">All promotions—lowest price first</h2>
-        <p class="offers-overview-intro">Tap any offer to book it. A $25 environmental fee applies once per order. The booking estimate shows the total and the 20% deposit. Full offer terms are below.</p>
-        <div class="offers-grid">
-          <article class="offer-tile nextdoor-offer-tile"><p class="offer-price">10% OFF</p><h3>Nextdoor Upholstery Coupon</h3><p>Save on regular-price armchair, sofa and sectional cleaning.</p><a class="button button-gold" href="/nextdoor-upholstery">Apply NEXTDOOR10</a><span class="offer-code">NEXTDOOR10</span></article>
-          <article class="offer-tile"><p class="offer-price">$119</p><h3>3 Bedrooms + Hallway</h3><p>Three standard carpeted bedrooms plus fiber rinse, deodorizer and one hallway.</p><a class="button button-dark" href="/quote?code=CARPET119">Choose $119 Carpet</a><span class="offer-code">CARPET119</span></article>
-          <article class="offer-tile"><p class="offer-price">$184 total</p><h3>5-Room Steam Cleaning</h3><p>Up to five standard carpeted rooms. Fiber rinse, deodorizer and environmental fee included. $36.80 deposit.</p><a class="button button-dark" href="/quote?code=FIVESTEAM">Book the $184 offer</a><span class="offer-code">FIVESTEAM</span></article>
-          <article class="offer-tile"><p class="offer-price">$199</p><h3>5 Carpeted Areas</h3><p>Professional carpet cleaning for up to five areas.</p><a class="button button-dark" href="/quote?code=CARPET199">Choose $199 Carpet</a><span class="offer-code">CARPET199</span></article>
-          <article class="offer-tile"><p class="offer-price">$199</p><h3>Air Duct Promotion</h3><p>One system, up to 10 supply vents and one return.</p><a class="button button-dark" href="/quote?code=VENTS199">Choose $199 Ducts</a><span class="offer-code">VENTS199</span></article>
-          <article class="offer-tile"><p class="offer-price">$199</p><h3>Upholstery Package</h3><p>Standard sofa, loveseat and chair with deodorizer.</p><a class="button button-dark" href="/quote?code=UPHOLSTERY199">Choose $199 Upholstery</a><span class="offer-code">UPHOLSTERY199</span></article>
-          <article class="offer-tile"><p class="offer-price">$249</p><h3>Move Cleaning</h3><p>Move-in or move-out cleaning starting package.</p><a class="button button-dark" href="/quote?code=MOVE249">Choose $249 Move</a><span class="offer-code">MOVE249</span></article>
-          <article class="offer-tile"><p class="offer-price">$299</p><h3>Unlimited-Vent Ducts</h3><p>One HVAC unit, unlimited vents and furnace cleaning.</p><a class="button button-dark" href="/quote?code=DUCT299">Choose $299 Ducts</a><span class="offer-code">DUCT299</span></article>
-          <article class="offer-tile"><p class="offer-price">$350</p><h3>10 Carpeted Areas</h3><p>Includes shampoo treatment and deodorizer.</p><a class="button button-dark" href="/quote?code=CARPET350">Choose $350 Carpet</a><span class="offer-code">CARPET350</span></article>
-          <article class="offer-tile"><p class="offer-price">$399</p><h3>Move Cleaning Plus</h3><p>Expanded move-in or move-out cleaning package.</p><a class="button button-dark" href="/quote?code=MOVE399">Choose $399 Move</a><span class="offer-code">MOVE399</span></article>
-          <article class="offer-tile"><p class="offer-price">$498</p><h3>Carpet + Air Ducts</h3><p>Five carpeted areas and one HVAC system.</p><a class="button button-dark" href="/quote?code=COMBO498">Choose $498 Combo</a><span class="offer-code">COMBO498</span></article>
-          <article class="offer-tile"><p class="offer-price">$599</p><h3>Complete Move Cleaning</h3><p>Most comprehensive move-in or move-out package.</p><a class="button button-dark" href="/quote?code=MOVE599">Choose $599 Move</a><span class="offer-code">MOVE599</span></article>
-        </div>
+        <h2 id="all-specials-title">Find your cleaning special</h2>
+        <p class="offers-overview-intro">Prices shown include the $25 environmental fee. Pick a service and tap Book now. Your offer is already selected; no code to type.</p>
+        <nav class="offer-nav" aria-label="Jump to a cleaning special">
+          <a href="#carpet-offers">Carpet</a><a href="#duct-offers">Air ducts</a><a href="#upholstery-offers">Upholstery</a><a href="#move-offers">Move cleaning</a>
+        </nav>
+        <section class="offer-group" aria-labelledby="carpet-offers">
+          <h3 id="carpet-offers">Carpet cleaning</h3>
+          <div class="offers-grid">
+          <article class="offer-tile">
+            <h4>5-room steam cleaning</h4>
+            <p class="offer-price">$184 total</p>
+            <p class="offer-deposit">$36.80 deposit</p>
+            <p>Up to five standard rooms. Fiber rinse and deodorizer included.</p>
+            <a class="button button-dark" aria-label="Book now: 5-room steam cleaning" href="/quote?code=FIVESTEAM">Book now</a>
+          </article>
+          <article class="offer-tile">
+            <h4>3 bedrooms + hallway</h4>
+            <p class="offer-price">$144 total</p>
+            <p class="offer-deposit">$28.80 deposit</p>
+            <p>Up to three standard carpeted bedrooms and one hallway. Fiber rinse and deodorizer included.</p>
+            <a class="button button-dark" aria-label="Book now: 3 bedrooms + hallway" href="/quote?code=CARPET119">Book now</a>
+          </article>
+          <article class="offer-tile">
+            <h4>5 carpeted areas</h4>
+            <p class="offer-price">$224 total</p>
+            <p class="offer-deposit">$44.80 deposit</p>
+            <p>Up to five areas in one visit. Rooms, stairs and landings count under the area rules.</p>
+            <a class="button button-dark" aria-label="Book now: 5 carpeted areas" href="/quote?code=CARPET199">Book now</a>
+          </article>
+          <article class="offer-tile">
+            <h4>10 carpeted areas</h4>
+            <p class="offer-price">$375 total</p>
+            <p class="offer-deposit">$75.00 deposit</p>
+            <p>Up to 10 areas, with shampoo treatment and deodorizer.</p>
+            <a class="button button-dark" aria-label="Book now: 10 carpeted areas" href="/quote?code=CARPET350">Book now</a>
+          </article>
+          </div>
+        </section>
+        <section class="offer-group" aria-labelledby="duct-offers">
+          <h3 id="duct-offers">Air duct cleaning</h3>
+          <div class="offers-grid">
+          <article class="offer-tile">
+            <h4>Vents + one return</h4>
+            <p class="offer-price">$224 total</p>
+            <p class="offer-deposit">$44.80 deposit</p>
+            <p>One system, up to 10 supply vents and one return. Monday–Wednesday only.</p>
+            <a class="button button-dark" aria-label="Book now: Vents + one return" href="/quote?code=VENTS199">Book now</a>
+          </article>
+          <article class="offer-tile">
+            <h4>Whole-system duct cleaning</h4>
+            <p class="offer-price">$324 total</p>
+            <p class="offer-deposit">$64.80 deposit</p>
+            <p>One HVAC system, unlimited connected supply and return vents, and furnace cleaning.</p>
+            <a class="button button-dark" aria-label="Book now: Whole-system duct cleaning" href="/quote?code=DUCT299">Book now</a>
+          </article>
+          <article class="offer-tile">
+            <h4>Carpet + air ducts</h4>
+            <p class="offer-price">$523 total</p>
+            <p class="offer-deposit">$104.60 deposit</p>
+            <p>Up to five carpeted areas and one HVAC system in one visit. Furnace cleaning included.</p>
+            <a class="button button-dark" aria-label="Book now: Carpet + air ducts" href="/quote?code=COMBO498">Book now</a>
+          </article>
+          </div>
+        </section>
+        <section class="offer-group" aria-labelledby="upholstery-offers">
+          <h3 id="upholstery-offers">Upholstery cleaning</h3>
+          <div class="offers-grid">
+          <article class="offer-tile">
+            <h4>Sofa, loveseat + chair</h4>
+            <p class="offer-price">$224 total</p>
+            <p class="offer-deposit">$44.80 deposit</p>
+            <p>One standard sofa, one loveseat and one chair, with deodorizer.</p>
+            <a class="button button-dark" aria-label="Book now: Sofa, loveseat + chair" href="/quote?code=UPHOLSTERY199">Book now</a>
+          </article>
+          <article class="offer-tile">
+            <h4>Nextdoor upholstery coupon</h4>
+            <p class="offer-price">10% off</p>
+
+            <p>10% off eligible regular-price upholstery. Choose your furniture to see the total and deposit.</p>
+            <a class="button button-dark" aria-label="Apply discount: Nextdoor upholstery coupon" href="/nextdoor-upholstery">Apply discount</a>
+          </article>
+          </div>
+        </section>
+        <section class="offer-group" aria-labelledby="move-offers">
+          <h3 id="move-offers">Move-in / move-out cleaning</h3>
+          <div class="offers-grid">
+          <article class="offer-tile">
+            <h4>Essential Clean</h4>
+            <p class="offer-price">From $274</p>
+            <p class="offer-deposit">$54.80 starting deposit</p>
+            <p>Basic empty-home cleaning. The price depends on size, condition and scope.</p>
+            <a class="button button-dark" aria-label="Book now: Essential Clean" href="/move-cleaning-specials?code=MOVE249#request">Book now</a>
+          </article>
+          <article class="offer-tile">
+            <h4>Deep Clean</h4>
+            <p class="offer-price">From $424</p>
+            <p class="offer-deposit">$84.80 starting deposit</p>
+            <p>Adds detailed kitchen and bathroom cleaning. The price depends on size, condition and scope.</p>
+            <a class="button button-dark" aria-label="Book now: Deep Clean" href="/move-cleaning-specials?code=MOVE399#request">Book now</a>
+          </article>
+          <article class="offer-tile">
+            <h4>Complete Turnover</h4>
+            <p class="offer-price">From $624</p>
+            <p class="offer-deposit">$124.80 starting deposit</p>
+            <p>Adds carpet extraction and finishing details. The price depends on size, condition and scope.</p>
+            <a class="button button-dark" aria-label="Book now: Complete Turnover" href="/move-cleaning-specials?code=MOVE599#request">Book now</a>
+          </article>
+          </div>
+        </section>
       </div>
     </section>
 
     <section class="section">
-      <div class="container split-grid">
+      <details class="container offer-details">
+        <summary>Full offer terms and how areas are counted</summary>
+        <p>Totals and deposits are shown above. Base prices in the full terms below do not include the environmental fee unless noted.</p>
+        <div class="split-grid">
         <div>
           <section class="nextdoor-coupon" aria-labelledby="nextdoor-coupon-title">
             <div class="nextdoor-coupon-badge">DCA CLEANING SOLUTIONS</div>
@@ -348,7 +448,8 @@
             <p>We stand behind the quality of our workmanship and will address concerns related to the agreed scope of service.</p>
           </div>
         </div>
-      </div>
+        </div>
+      </details>
     </section>
   </main>
 
