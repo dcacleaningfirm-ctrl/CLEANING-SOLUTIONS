@@ -2,8 +2,8 @@ import fs from "node:fs";
 
 const file = new URL("../meta-pixel.js", import.meta.url);
 const source = fs.readFileSync(file, "utf8");
-const needle = "          window.location.assign(data.paymentUrl);";
-const replacement = "          try { window.sessionStorage.removeItem(\"dca-paid-booking-ref\"); } catch (error) {}\n          window.location.assign(data.paymentUrl);";
+const needle = "          window.dcaContinueToDeposit(data);";
+const replacement = "          try { window.sessionStorage.removeItem(\"dca-paid-booking-ref\"); } catch (error) {}\n          window.dcaContinueToDeposit(data);";
 const matches = source.split(needle).length - 1;
 
 if (matches !== 1) {
