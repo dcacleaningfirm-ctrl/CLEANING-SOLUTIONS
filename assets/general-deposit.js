@@ -157,7 +157,8 @@
             });
           }
         } catch (error) {}
-        location.assign(data.paymentUrl);
+        if (window.dcaContinueToDeposit) window.dcaContinueToDeposit(data);
+        else location.assign(data.paymentUrl);
       })
       .catch(function (error) {
         if (button) {

@@ -5,6 +5,34 @@
 (function () {
   "use strict";
 
+  // Install the BBB container only on public marketing and booking routes.
+  if (/^\/(?:$|[a-z0-9-]+(?:\.html)?\/?$|(?:book|areas|communities)\/)/i.test(location.pathname) &&
+      !/^\/(?:manager|pay|api|native|admin|staff|tools)(?:[/.]|$)/i.test(location.pathname)) {
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
+    var bbb = document.createElement("script");
+    bbb.async = true;
+    bbb.src = "https://www.googletagmanager.com/gtm.js?id=GTM-KFT6QR3F";
+    document.head.appendChild(bbb);
+  }
+
+  window.dcaContinueToDeposit = function (data) {
+    var navigate = function () {
+      if (navigated) return;
+      navigated = true;
+      location.assign(data.paymentUrl);
+    };
+    var navigated = false;
+    try {
+      var key = "dca-booking-reported-" + data.jobId;
+      if (sessionStorage.getItem(key)) return navigate();
+      sessionStorage.setItem(key, "1");
+    } catch (error) {}
+    setTimeout(navigate, 900);
+    window.dataLayer.push({ event: "dca_booking_request", booking_id: data.jobId,
+      eventCallback: navigate, eventTimeout: 800 });
+  };
+
   var GOOGLE_ADS_ID = "AW-18304171342";
   var GA4_ID = "G-HK9LGE14TK";
   var ATTRIBUTION_KEY = "dca-marketing-attribution";
@@ -204,7 +232,7 @@
           });
         })
         .then(function (data) {
-          window.location.assign(data.paymentUrl);
+          window.dcaContinueToDeposit(data);
         })
         .catch(function (error) {
           if (button) {

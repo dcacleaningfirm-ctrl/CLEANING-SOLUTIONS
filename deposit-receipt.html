@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Booking deposit | DCA Cleaning Solutions</title></head>
+<body><main><h1>Booking deposit</h1><p id="details"></p><p>Please contact the office to confirm your appointment time.</p><a href="tel:4704853123">Call (470) 485-3123</a></main>
+<script>
+(function () {
+  var fresh = sessionStorage.getItem("dca-paid-receipt");
+  var receipt = fresh ? JSON.parse(fresh) : history.state;
+  if (!receipt || !receipt.charge || !(receipt.cents > 0)) return;
+  sessionStorage.removeItem("dca-paid-receipt");
+  history.replaceState(receipt, "");
+  document.querySelector("h1").textContent = "Deposit received";
+  document.getElementById("details").textContent = receipt.service + " · Job #" + receipt.job + " · " +
+    new Intl.NumberFormat("en-US", {style:"currency", currency:"USD"}).format(receipt.cents / 100);
+  if (fresh) {
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({event:"dca_deposit_paid", transaction_id:receipt.charge, value:receipt.cents / 100, currency:"USD"});
+  }
+})();
+</script><script src="/meta-pixel.js"></script></body></html>
