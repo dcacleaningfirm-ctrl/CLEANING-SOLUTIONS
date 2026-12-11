@@ -320,6 +320,7 @@
         var value;
 
         if (key === "price") value = formatPrice(offer.price);
+        else if (key === "totalWithFee") value = formatPrice(offer.price + (pricing.environmentalFee ?? 25));
         else if (key === "regularPrice") value = formatPrice(specialRegularPrice(offer));
         else if (key === "savings") value = formatPrice(specialSavings(offer));
         else if (key === "additionalUnitPrice") value = formatPrice(offer.additionalUnitPrice);
@@ -482,9 +483,14 @@
   }
 
   /* The dryer vent rate depends on whether duct cleaning is in the same visit. */
+  function hasBundledCleaning(draft) {
+    return ["carpet_rooms", "air_vents", "armchairs", "loveseats", "sofas", "sectionals", "move_packages"]
+      .some(function (key) { return toCount(draft[key]) > 0; });
+  }
+
   function dryerVentItem(draft) {
     var treatments = pricing.treatments;
-    return toCount(draft.air_vents) > 0 ? treatments.dryerVentAddOn : treatments.dryerVent;
+    return hasBundledCleaning(draft) ? treatments.dryerVentAddOn : treatments.dryerVent;
   }
 
   function calculate(draft) {
@@ -618,9 +624,9 @@
     });
 
     document.querySelectorAll("[data-dryer-vent-context]").forEach(function (element) {
-      element.textContent = toCount(draft.air_vents) > 0
-        ? "Added-to-duct-cleaning rate, because your estimate includes air duct cleaning."
-        : "Stand-alone rate. It drops to " + formatPrice(pricing.treatments.dryerVentAddOn.price) + " when booked with air duct cleaning.";
+      element.textContent = hasBundledCleaning(draft)
+        ? "Bundled rate because your estimate includes another cleaning service."
+        : "Stand-alone rate. It drops to " + formatPrice(pricing.treatments.dryerVentAddOn.price) + " when booked with another cleaning service.";
     });
 
     return result;
@@ -869,15 +875,20 @@
     /* Build the menu from the shared catalog. Existing markup remains a useful
        no-JavaScript fallback, while new catalog promotions automatically join
        the same booking and submission flow. */
+    var requested = (new URLSearchParams(window.location.search).get("code") || "").trim().toUpperCase();
+    var retiredOffer = form.querySelector("[data-retired-offer]");
+    if (retiredOffer && requested === "CARPET431") retiredOffer.hidden = false;
+
     if (codeField && codeField.options) {
       var selectedCode = codeField.value;
       codeField.innerHTML = "";
       pricing.specials.filter(function (listed) {
-        return listed.kind !== "move";
+        return listed.kind !== "move" && (listed.code !== "CARPET159" || requested === "CARPET159");
       }).forEach(function (listed) {
         var option = document.createElement("option");
         option.value = listed.code;
-        option.textContent = listed.code + " — " + listed.name + " · " + formatPrice(listed.price);
+        option.textContent = listed.code + " — " + listed.name + " · " +
+          formatPrice(listed.price + (pricing.environmentalFee ?? 25)) + " total before extras";
         codeField.appendChild(option);
       });
       if (hasOption(selectedCode)) codeField.value = selectedCode;
@@ -892,9 +903,8 @@
 
     /* A "Book This Special" button is just a link to this page carrying its
        own code, which is what attaches the right offer to the request. */
-    var requested = new URLSearchParams(window.location.search).get("code");
-    if (requested && codeField && hasOption(requested.toUpperCase())) {
-      codeField.value = requested.toUpperCase();
+    if (requested && codeField && hasOption(requested)) {
+      codeField.value = requested;
     }
 
     function currentOffer() {
@@ -983,7 +993,7 @@
           field.required = true;
           field.min = "1";
           if (quantity.max) field.max = String(quantity.max);
-          if (toCount(field.value) <= 0) field.value = String(quantity.included || 1);
+          field.value = String(quantity.included || 1);
         } else {
           field.required = false;
           field.min = "0";
@@ -1041,7 +1051,10 @@
       });
 
       var depositNote = form.querySelector("[data-five-deposit]");
-      if (depositNote) depositNote.textContent = result.lines.length ? offer.summary + " Your 20% deposit is " + formatPrice(Math.ceil(Math.round(result.total * 100) * 20 / 100) / 100) + "." : "";
+      if (depositNote) depositNote.textContent = result.lines.length
+        ? formatPrice(result.total) + " total including the environmental fee. 20% deposit: " +
+          formatPrice(Math.ceil(Math.round(result.total * 100) * 20 / 100) / 100) + "."
+        : "";
       setHidden("planning_estimate", formatPrice(result.total));
       setHidden("estimate_breakdown", result.lines.map(function (line) {
         return line.label + ": " + formatPrice(line.total);

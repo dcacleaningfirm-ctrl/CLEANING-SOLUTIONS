@@ -4,7 +4,7 @@ import { db } from "../../db/index.js";
 import { jobs } from "../../db/schema.js";
 import { calculateCheckout, CHECKOUT_DEPOSIT_PERCENT } from "../../lib/checkout-pricing.js";
 
-const OFFER_CODE = "CARPET199";
+const OFFER_CODE = "FIVESTEAM";
 
 export default async (req: Request, _context: Context) => {
   if (req.method !== "GET") {
@@ -34,7 +34,7 @@ export default async (req: Request, _context: Context) => {
       : "sandbox"
   };
 
-  const offerOk = promotionCode === OFFER_CODE && totalCents === 22400 && depositCents === 4480;
+  const offerOk = promotionCode === OFFER_CODE && totalCents === 18400 && depositCents === 3680;
   const cloverConfigured = clover.apiKey && clover.publicKey && clover.merchantId;
   const ok = offerOk && database === "ok" && cloverConfigured;
 

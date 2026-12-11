@@ -241,10 +241,8 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
 
 export function carpetPromotionFor(areas: number): Promotion | null {
   if (areas <= 3) return promotionByCode("CARPET119");
-  if (areas === 4) return promotionByCode("CARPET159");
-  if (areas === 5) return promotionByCode("CARPET199");
+  if (areas <= 5) return promotionByCode("FIVESTEAM");
   if (areas <= 10) return promotionByCode("CARPET350");
-  if (areas <= 12) return promotionByCode("CARPET431");
   return null;
 }
 
@@ -391,7 +389,7 @@ export function stateIsBookable(state: VoiceCallState): boolean {
 }
 
 export function modelExtractionInstructions(today: string): string {
-  return `You extract booking details from one caller utterance for DCA Cleaning Solutions. Today is ${today} in Atlanta, Georgia. Return only the required JSON. Never invent a field. Convert a clearly stated appointment date to YYYY-MM-DD. Map morning, afternoon, and late afternoon to the allowed values. Map carpet or rug cleaning to carpet, vent or HVAC cleaning to duct, couch or furniture cleaning to upholstery, and turnover or moving cleaning to move. Recognize published codes CARPET119, CARPET159, CARPET199, CARPET350, CARPET431, DUCT299, VENTS199, UPHOLSTERY199, MOVE249, MOVE399, MOVE599, and COMBO498. Set wantsCommercial for every commercial-service call or commercial quote, including apartments, property management, facilities, office buildings, churches, hotels, restaurants, schools, warehouses, and retail stores. Set wantsHuman when the caller asks for a person, Shacole, a manager, a complaint, a refund, or an emergency; do not set wantsHuman solely because the request is commercial. Set wantsToEnd only when the caller clearly declines service or asks to end. Set confirmed true only when the caller clearly confirms the full summary. A plain yes can confirm only when the current question is the final booking confirmation.`;
+  return `You extract booking details from one caller utterance for DCA Cleaning Solutions. Today is ${today} in Atlanta, Georgia. Return only the required JSON. Never invent a field. Convert a clearly stated appointment date to YYYY-MM-DD. Map morning, afternoon, and late afternoon to the allowed values. Map carpet or rug cleaning to carpet, vent or HVAC cleaning to duct, couch or furniture cleaning to upholstery, and turnover or moving cleaning to move. Recognize published codes CARPET119, FIVESTEAM, CARPET199, CARPET350, DUCT299, VENTS199, UPHOLSTERY199, MOVE249, MOVE399, MOVE599, and COMBO498. Set wantsCommercial for every commercial-service call or commercial quote, including apartments, property management, facilities, office buildings, churches, hotels, restaurants, schools, warehouses, and retail stores. Set wantsHuman when the caller asks for a person, Shacole, a manager, a complaint, a refund, or an emergency; do not set wantsHuman solely because the request is commercial. Set wantsToEnd only when the caller clearly declines service or asks to end. Set confirmed true only when the caller clearly confirms the full summary. A plain yes can confirm only when the current question is the final booking confirmation.`;
 }
 
 export const voicePatchSchema = {

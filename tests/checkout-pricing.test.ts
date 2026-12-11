@@ -20,7 +20,6 @@ const expected: Record<string, number> = {
   FIVEPET: 31900,
   CARPET199: 22400,
   CARPET350: 37500,
-  CARPET431: 45600,
   DUCT299: 32400,
   VENTS199: 22400,
   COMBO498: 52300,
@@ -43,6 +42,28 @@ describe("server-authoritative checkout pricing", () => {
       assert.equal(result.promotionCode, code);
     });
   }
+
+  it("retains old 4-bedroom links without charging for a fifth room by default", () => {
+    const result = calculateCheckout({ orderMode: "special", promotionCode: "CARPET159", quantities: { carpet_rooms: 4 } });
+    assert.equal(result.totalCents, 18400);
+    assert.equal(result.depositCents, 3680);
+  });
+
+  it("rejects new checkout for the retired 12-area special", () => {
+    assert.throws(() => calculateCheckout({ orderMode: "special", promotionCode: "CARPET431" }), /Unsupported promotion code/);
+  });
+
+  it("charges $175 for standalone dryer cleaning before the common fee", () => {
+    const result = calculateCheckout({ orderMode: "general", treatments: ["dryerVent"] });
+    assert.equal(result.totalCents, 20000);
+    assert.equal(result.depositCents, 4000);
+  });
+
+  it("charges $60 for dryer cleaning bundled with carpet, with one fee", () => {
+    const result = calculateCheckout({ orderMode: "general", quantities: { carpet_rooms: 3 }, treatments: ["dryerVent"] });
+    assert.equal(result.totalCents, 22474);
+    assert.equal(result.depositCents, 4495);
+  });
 
   it("prices DUCT299 3 systems with one environmental fee", () => {
     const result = calculateCheckout({
@@ -71,9 +92,9 @@ describe("server-authoritative checkout pricing", () => {
       quantities: { carpet_rooms: 3, air_vents: 10, sofas: 1 },
       treatments: ["petTreatment", "dryerVent"]
     });
-    // 3*46.58 + 155.25 + 10*15.53 + 149.00 + 65 + 70 (duct add-on rate)
-    assert.equal(result.totalCents, 75929);
-    assert.equal(result.depositCents, 15186);
+    // 3*46.58 + 155.25 + 10*15.53 + 149.00 + 65 + 60 (bundled rate)
+    assert.equal(result.totalCents, 74929);
+    assert.equal(result.depositCents, 14986);
   });
 
   it("applies NEXTDOOR10 only to regular-price upholstery", () => {
