@@ -1229,6 +1229,10 @@
       document.querySelectorAll("[data-move-selected-price]").forEach(function (element) {
         element.textContent = formatted;
       });
+      var totalCents = Math.round((offer.price + (pricing.environmentalFee ?? 25)) * 100);
+      document.querySelectorAll("[data-move-selected-deposit]").forEach(function (element) {
+        element.textContent = formatPrice(Math.ceil(totalCents * 20 / 100) / 100);
+      });
     }
 
     form.addEventListener("input", sync);
