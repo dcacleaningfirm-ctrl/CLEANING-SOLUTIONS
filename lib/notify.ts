@@ -96,6 +96,7 @@ export async function sendEmail(options: {
   subject: string;
   text: string;
   html: string;
+  signal?: AbortSignal;
   attachments?: { filename: string; content: string; contentType: string }[];
 }): Promise<SendResult> {
   const provider = emailProvider();
@@ -115,6 +116,7 @@ export async function sendEmail(options: {
     if (provider.name === "resend") {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
+        signal: options.signal,
         headers: {
           authorization: `Bearer ${provider.key}`,
           "content-type": "application/json"
@@ -143,6 +145,7 @@ export async function sendEmail(options: {
     if (provider.name === "sendgrid") {
       const res = await fetch("https://api.sendgrid.com/v3/mail/send", {
         method: "POST",
+        signal: options.signal,
         headers: {
           authorization: `Bearer ${provider.key}`,
           "content-type": "application/json"
@@ -175,6 +178,7 @@ export async function sendEmail(options: {
 
     const res = await fetch("https://api.postmarkapp.com/email", {
       method: "POST",
+      signal: options.signal,
       headers: {
         "x-postmark-server-token": provider.key,
         "content-type": "application/json",

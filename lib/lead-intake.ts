@@ -17,6 +17,7 @@
 //   3. Importing the same request twice is not an error. Sources retry, and
 //      Netlify re-delivers, so an import is keyed on the source's own reference
 //      and a second delivery updates the row it already made.
+import { getStore } from "@netlify/blobs";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import {
@@ -29,8 +30,11 @@ import { emailKey, phoneKey, displayPhone } from "./customer-import.js";
 import { recordConsentFromForm } from "./marketing-store.js";
 import { splitName } from "./clover-customers.js";
 import { looksLikeEmail, normalizePhone } from "./notify.js";
+import { sendEmail } from "./notify.js";
+import { notifications as emailNotifications } from "../db/schema.js";
 import { pilotQuote } from "../assets/grow-pilot-offers.mjs";
 import { specificLeadSource } from "./lead-source.js";
+import { sendOfficeBookingEmail } from "./office-booking-email.js";
 
 // --- Vocabulary -----------------------------------------------------------
 // Kept here rather than in the API or the browser so the server, the console
@@ -738,7 +742,21 @@ export async function ingestLead(draft: DraftLead): Promise<IngestResult> {
   }
 
   const { alertOfficePhone } = await import("./owner-push.js").catch(() => ({ alertOfficePhone: async () => console.warn("Phone alert module unavailable") }));
-  await alertOfficePhone("A new lead is ready for follow-up.", "leads");
+  await Promise.all([
+    alertOfficePhone("A new lead is ready for follow-up.", "leads"),
+    sendOfficeBookingEmail(lead, {
+      claim: async (key, leadId) => (await getStore({ name: "office-booking-email", consistency: "strong" })
+        .setJSON(key, { leadId }, { onlyIfNew: true })).modified,
+      send: (message) => sendEmail({ ...message, signal: AbortSignal.timeout(2500) }),
+      log: async (message, receipt, customerId) => {
+        await db.insert(emailNotifications).values({
+          customerId, kind: "website_booking_office_email", channel: "email", recipient: message.to,
+          subject: message.subject, body: message.text, status: receipt.ok ? "sent" : "failed",
+          provider: receipt.provider, providerRef: receipt.providerRef, error: receipt.error
+        });
+      }
+    })
+  ]);
   return { lead, customer: customer || null, customerCreated, alreadyImported: false };
 }
 
