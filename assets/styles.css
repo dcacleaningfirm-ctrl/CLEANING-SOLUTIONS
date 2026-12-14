@@ -2210,39 +2210,6 @@ fieldset.field {
   letter-spacing: 0.13em;
 }
 
-.coupon-price-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin-top: 1.5rem;
-}
-
-.coupon-price-grid div {
-  display: grid;
-  gap: 0.25rem;
-  padding: 1rem;
-  border: 1px solid rgba(212, 175, 55, 0.36);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.045);
-}
-
-.coupon-price-grid strong {
-  color: var(--gold);
-  font-size: 1.55rem;
-}
-
-.coupon-price-grid small,
-.coupon-action small {
-  opacity: 0.72;
-}
-
-.coupon-terms {
-  margin: 1.5rem 0 0;
-  padding-left: 1.2rem;
-  color: rgba(255, 255, 255, 0.76);
-  font-size: 0.86rem;
-}
-
 .button-gold {
   border-color: var(--gold);
   color: #111;
@@ -2256,68 +2223,14 @@ fieldset.field {
   background: linear-gradient(135deg, #ffe69b, #d4af37);
 }
 
-.button-ghost-gold {
-  border-color: rgba(212, 175, 55, 0.65);
-  color: var(--gold);
-  background: transparent;
-}
-
-.nextdoor-coupon-horizontal {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 2rem;
-}
-
-.coupon-action {
-  display: grid;
-  gap: 0.65rem;
-  max-width: 310px;
-  text-align: center;
-}
-
-.section-compact {
-  padding-block: clamp(1.5rem, 4vw, 3rem);
-}
-
 .nextdoor-coupon-applied {
   margin-bottom: 1.5rem;
   padding: 1.35rem;
   border-radius: 16px;
 }
 
-.nextdoor-rate-row {
-  border-color: rgba(212, 175, 55, 0.55);
-  background: rgba(212, 175, 55, 0.08);
-}
-
-.nextdoor-offer-tile {
-  border-color: var(--gold);
-  background: linear-gradient(145deg, #0b0b0b, #201a0b);
-  color: #fff;
-}
-
-.nextdoor-offer-tile h3,
-.nextdoor-offer-tile p {
-  color: inherit;
-}
-
-.nextdoor-offer-tile .offer-price,
-.nextdoor-offer-tile .offer-code {
-  color: var(--gold);
-}
-
 @media (max-width: 900px) {
   .prose-grid {
     grid-template-columns: 1fr;
-  }
-
-  .coupon-price-grid,
-  .nextdoor-coupon-horizontal {
-    grid-template-columns: 1fr;
-  }
-
-  .coupon-action {
-    max-width: none;
   }
 }

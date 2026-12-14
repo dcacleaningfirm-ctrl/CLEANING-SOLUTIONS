@@ -382,12 +382,6 @@
       if (item) element.textContent = item.priceDisplay || formatPrice(item.price);
     });
 
-    scope.querySelectorAll("[data-nextdoor-coupon-price]").forEach(function (element) {
-      var item = pricing.services[element.dataset.nextdoorCouponPrice];
-      if (!item || !nextdoorCoupon) return;
-      element.textContent = formatPrice(item.price * (1 - nextdoorCoupon.discountPercent / 100));
-    });
-
     scope.querySelectorAll("[data-price-compute]").forEach(function (element) {
       element.textContent = formatPrice(computed(element.dataset.priceCompute));
     });

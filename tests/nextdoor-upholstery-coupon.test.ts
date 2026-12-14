@@ -6,16 +6,16 @@ const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.ur
 
 test("the DCA-branded Nextdoor coupon has one shareable short link", () => {
   const netlify = read("netlify.toml");
-  assert.match(netlify, /from = "\/nextdoor-upholstery"/);
-  assert.match(netlify, /to = "\/book\/upholstery\?code=NEXTDOOR10&utm_source=nextdoor&utm_medium=organic&utm_campaign=nextdoor_upholstery_10"/);
-  assert.match(netlify, /status = 302/);
+  const redirect = netlify.match(/\[\[redirects\]\]\s*from = "\/nextdoor-upholstery"[^]*?(?=\[\[|$)/)?.[0];
+  assert.ok(redirect);
+  assert.match(redirect, /to = "\/book\/upholstery\?code=NEXTDOOR10&utm_source=nextdoor&utm_medium=organic&utm_campaign=nextdoor_upholstery_10"/);
+  assert.match(redirect, /status = 302/);
 });
 
-test("the coupon is advertised with clickable buttons across the website", () => {
-  for (const file of ["index.html", "promotions.html", "upholstery-cleaning.html"]) {
+test("the coupon is not advertised on the website or listed in the sitemap", () => {
+  for (const file of ["index.html", "promotions.html", "upholstery-cleaning.html", "sitemap.xml"]) {
     const page = read(file);
-    assert.match(page, /href="\/nextdoor-upholstery"/, `${file} is missing the coupon button`);
-    assert.match(page, /NEXTDOOR10/, `${file} is missing the coupon code`);
+    assert.doesNotMatch(page, /nextdoor-upholstery|NEXTDOOR10|Nextdoor (?:neighbor|upholstery)/i, `${file} advertises the coupon`);
   }
 });
 
@@ -25,7 +25,7 @@ test("the gold-and-black DCA coupon design is present and responsive", () => {
   assert.match(css, /border: 2px solid var\(--gold\)/);
   assert.match(css, /linear-gradient\(145deg, #080808/);
   assert.match(css, /\.button-gold\s*\{/);
-  assert.match(css, /\.coupon-price-grid,\s*\n\s*\.nextdoor-coupon-horizontal\s*\{\s*\n\s*grid-template-columns: 1fr/);
+  assert.match(css, /\.nextdoor-coupon-applied\s*\{/);
 });
 
 test("the booking flow carries and displays the coupon without stacking", () => {
@@ -34,9 +34,9 @@ test("the booking flow carries and displays the coupon without stacking", () => 
   assert.match(site, /draft\.coupon_code = nextdoorCoupon\.code/);
   assert.match(site, /if \(promoBox\.checked\) draft\.coupon_code = ""/);
   assert.match(site, /nextdoorCoupon\.discountPercent \/ 100/);
-  assert.match(site, /data-nextdoor-coupon-price/);
   assert.match(site, /setHidden\("promotion_code", activeCode\)/);
   assert.match(upholstery, /data-nextdoor-coupon-applied hidden/);
+  assert.match(upholstery, /This coupon cannot be combined with another offer/);
 });
 
 test("coupon terms exclude add-ons and other offers", () => {
