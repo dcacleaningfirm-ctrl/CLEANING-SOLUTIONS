@@ -1,3 +1,6 @@
+# The extra landing link in the original Grow SMS must honor its carpet bundle.
+/carpet-cleaning utm_source=dca-manager utm_medium=campaign utm_campaign=c31 /grow-request?offer=GROW-CARPET 302!
+
 # Netlify evaluates these top to bottom, and an unforced rule does NOT fire
 # when a real file already exists at the requested path. That is why the old
 # /privacy-policy 301 never took effect: privacy-policy.html was still on disk,
