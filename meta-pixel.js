@@ -49,8 +49,17 @@
       if (value) current[key] = value.slice(0, 200);
     });
 
+    if (!Object.keys(current).length && document.referrer) {
+      try {
+        var host = new URL(document.referrer).hostname;
+        if (host === "citylocalpro.com" || host === "www.citylocalpro.com") {
+          current = { utm_source: "citylocal", utm_medium: "referral", utm_campaign: "business_listing" };
+        }
+      } catch (error) {}
+    }
+
     try {
-      var saved = JSON.parse(window.sessionStorage.getItem(ATTRIBUTION_KEY) || "{}");
+      var saved = Object.keys(current).length ? {} : JSON.parse(window.sessionStorage.getItem(ATTRIBUTION_KEY) || "{}");
       Object.keys(saved).forEach(function (key) {
         if (!current[key]) current[key] = saved[key];
       });
