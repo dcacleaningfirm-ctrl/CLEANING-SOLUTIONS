@@ -210,7 +210,7 @@ export function isTestLead(row: {
 // This is a lead label, never a gate. Requests outside the core zone remain
 // new leads so the office can quote travel, send a partner, or sell/refer them.
 const CORE_SERVICE_CITIES = new Set([
-  "stone mountain",
+  "forest park", "stone mountain",
   "riverdale",
   "south clayton",
   "jonesboro",
@@ -221,7 +221,7 @@ const CORE_SERVICE_CITIES = new Set([
 const CORE_SERVICE_ZIPS = new Set([
   "30083", "30087", "30088",
   "30236", "30238", "30250", "30260", "30273",
-  "30274", "30281", "30296"
+  "30274", "30281", "30296", "30297"
 ]);
 
 function locationKey(value: unknown): string {
@@ -405,7 +405,7 @@ export function quickEstimateAdapter(
     zip: text(data.zip_code, 20) || text(data.zip, 20),
     contactMethod: meaningful(data.contact_method, 40),
 
-    service: describeWebsiteService(data, promotionName),
+    service: pilot && !pilot.expired ? pilot.name : describeWebsiteService(data, promotionName),
     serviceDetail: breakdown,
     promotionCode,
     promotionName,
