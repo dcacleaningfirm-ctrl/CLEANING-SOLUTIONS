@@ -38,7 +38,8 @@
         line = 'Job #' + esc(row.id) + ' · ' + esc(row.customerName) + ' · ' +
           money(row.paidCents) + ' collected · ' + esc(row.customerPhone);
       } else if (key === "alertFailed") {
-        line = esc(row.kind) + ' · ' + esc(row.recipient) +
+        var alertKind = row.kind === "phone_push" ? "Phone alert" : row.kind === "phone_push_test" ? "Phone test alert" : row.kind;
+        line = esc(alertKind) + ' · ' + esc(row.recipient) +
           (row.jobId ? ' · Job #' + esc(row.jobId) : '') +
           (row.error ? '<br><span class="muted">' + esc(row.error) + '</span>' : '');
       } else {
@@ -64,7 +65,7 @@
       tile("callNow", "Call now", data.counts.callNow, data.counts.callNow ? "Lead follow-up due" : "No overdue lead calls", "#ef4444") +
       tile("depositPending", "Deposit pending", data.counts.depositPending, data.counts.depositPending ? "Recorded deposit still due" : "No pending deposits", "#f59e0b") +
       tile("paidConfirm", "Paid / confirm", data.counts.paidConfirm, data.counts.paidConfirm ? "Deposit paid; appointment time needed" : "No confirmations waiting", "#22c55e") +
-      tile("alertFailed", "Alert failed", data.counts.alertFailed, data.counts.alertFailed ? "SMS or office alert failed" : "No failed alerts", "#ef4444") +
+      tile("alertFailed", "Alert failed", data.counts.alertFailed, data.counts.alertFailed ? "Phone, SMS, or email alert failed" : "No recorded alert failures", "#ef4444") +
       tile("refundException", "Refund / exception", data.counts.refundException, data.counts.refundException ? "Review payments and refunds" : "No refund exceptions", "#a855f7") +
       '</div><div id="ops-details" hidden style="margin-top:16px;border-top:1px solid #394150;padding-top:12px" aria-live="polite"></div>' +
       ((data.depositPending && data.depositPending.length) ? '<div style="margin-top:14px"><strong>Oldest deposit work</strong><div class="muted" style="margin-top:4px">' + data.depositPending.slice(-3).map(function (row) {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { getStore } from "@netlify/blobs";
 import { assignmentRecipients, shouldNotifyDevice } from "./route-notification-recipients.ts";
 import webpush from "web-push";
+import { trackPhonePushAttempt } from "./phone-push-failure.ts";
 
 export interface Device {
   endpoint: string;
@@ -50,7 +51,33 @@ export async function saveDevice(device: Device, employeeId: number) {
 }
 export async function removeDevice(endpoint: string) { await Promise.all(["devices/", "team/"].map(prefix => store().delete(prefix + keyFor(endpoint)))); }
 
-async function notifyPhones(body: string, view: string, assignedTo?: number, includeOffice = false) {
+export async function sendTrackedPhonePush(
+  device: Device, body: string, view: string,
+  meta: { employeeId?: number; jobId?: number; test?: boolean } = {},
+) {
+  return trackPhonePushAttempt(
+    () => sendToDevice(device, body, view),
+    async ({ reason }) => {
+      const [{ db }, { notifications }] = await Promise.all([
+        import("../db/index.js"), import("../db/schema.js"),
+      ]);
+      // Store only the action and an internal recipient label. Never store push tokens or payloads.
+      await db.insert(notifications).values({
+        jobId: meta.jobId,
+        kind: meta.test ? "phone_push_test" : "phone_push",
+        channel: "push",
+        recipient: meta.employeeId === undefined ? "Owner phone" : "Team member #" + meta.employeeId,
+        body: meta.test ? "Phone test alert failed" : "Phone alert failed",
+        status: "failed",
+        provider: "web-push",
+        error: reason,
+      });
+    },
+    () => console.warn("Could not record phone alert failure"),
+  );
+}
+
+async function notifyPhones(body: string, view: string, assignedTo?: number, includeOffice = false, jobId?: number) {
   try {
     const blobs = store();
     const lists = await Promise.all(["devices/", "team/"].map(prefix => blobs.list({ prefix })));
@@ -69,12 +96,9 @@ async function notifyPhones(body: string, view: string, assignedTo?: number, inc
     await Promise.all(devices.map(async ({ key }) => {
       const device: (Device & {employeeId?: number}) | null = await blobs.get(key, { type: "json" });
       if (!device || !shouldNotifyDevice(device.employeeId, recipients, legacyOwner)) return;
-      try { await sendToDevice(device, body, view); }
-      catch (error) {
-        const status = (error as {statusCode?:number}).statusCode;
-        if (status === 410 || status === 404) await blobs.delete(key);
-        else console.warn("Owner phone alert failed", { status });
-      }
+      const failure = await sendTrackedPhonePush(device, body, view, { employeeId: device.employeeId, jobId });
+      if (failure?.expired) await blobs.delete(key);
+      else if (failure) console.warn("Owner phone alert failed", { status: failure.status });
     }));
   } catch { console.warn("Owner phone alerts unavailable"); }
 }
@@ -84,7 +108,7 @@ export function alertOwnerPhone(body: string, view: string) {
 }
 
 export async function alertJobAssignment(assignedTo: number | null | undefined, jobId: number) {
-  if (assignedTo) await notifyPhones("Job #" + jobId + " has been assigned. Open Jobs to see the route.", "jobs", assignedTo);
+  if (assignedTo) await notifyPhones("Job #" + jobId + " has been assigned. Open Jobs to see the route.", "jobs", assignedTo, false, jobId);
 }
 
 export function alertOfficePhone(body: string, view: string) {

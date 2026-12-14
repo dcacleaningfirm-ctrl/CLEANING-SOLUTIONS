@@ -46,7 +46,11 @@
       }
       var result = await fetch(api, { method: "POST", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({action:action, device:subscription.toJSON()}) });
-      if (!result.ok) throw Error((await result.json()).error || "Could not update alerts.");
+      if (!result.ok) {
+        var problem = await result.json();
+        if (problem.reconnect && subscription) await subscription.unsubscribe().catch(function () {});
+        throw Error(problem.error || "Could not update alerts.");
+      }
       if (action === "disable") await subscription.unsubscribe();
       alert(action === "disable" ? "Alerts turned off on this device." : "Test sent. Check your phone notifications for DCA Pro Manager.");
     } catch (error) { alert(error.message || "Could not enable phone alerts."); }
