@@ -150,11 +150,11 @@ const MAX_BACKDATE_DAYS = 30;
 const MAX_LEAD_DAYS = 540;
 
 const CORE_SERVICE_CITIES = [
-  "stone mountain", "riverdale", "south clayton", "jonesboro", "morrow", "stockbridge"
+  "forest park", "stone mountain", "riverdale", "south clayton", "jonesboro", "morrow", "stockbridge"
 ];
 const CORE_SERVICE_ZIPS = [
   "30083", "30087", "30088", "30236", "30238", "30250", "30260",
-  "30273", "30274", "30281", "30296"
+  "30273", "30274", "30281", "30296", "30297"
 ];
 
 function serviceAreaZone(row: { city?: string | null; state?: string | null; zip?: string | null }) {
@@ -165,6 +165,18 @@ function serviceAreaZone(row: { city?: string | null; state?: string | null; zip
   return georgia && (CORE_SERVICE_CITIES.includes(city) || CORE_SERVICE_ZIPS.includes(zip))
     ? "core_service_area"
     : "extended_area_sales_lead";
+}
+
+// Refresh only the generated routing header. Preserve the original intake record.
+function routingNotes(row: { city?: string | null; state?: string | null; zip?: string | null; customerNotes?: string | null }) {
+  if (serviceAreaZone(row) !== "core_service_area") return row.customerNotes;
+  const match = row.city?.trim().toLowerCase() === "forest park" ? "city:forest park"
+    : row.zip?.match(/\d{5}/)?.[0] === "30297" ? "zip:30297" : "";
+  if (!match || !row.customerNotes) return row.customerNotes;
+  return row.customerNotes.replace(
+    /^Service area: Extended-area sales lead \(do not reject\)\nService-area match: outside_core:[^\n]*/,
+    "Service area: Core service area\nService-area match: " + match
+  );
 }
 
 function leadAttention(row: {
@@ -3616,7 +3628,11 @@ export default async (req: Request, context: Context) => {
       if (source === "meta_lead_ads") base.push(sql`(${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads')`);
       else if (source === "customer_sms") base.push(sql`(${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms')`);
       else if (source && LEAD_SOURCE_VALUES.includes(source)) base.push(eq(leads.source, source));
-      if (service) base.push(ilike(leads.service, `%${service.replace(/[\\%_]/g, "\\$&")}%`));
+      // Historical Grow requests with a furnace add-on retained the correct promotion.
+      const displayService = sql<string | null>`case when ${leads.promotionCode} = 'GROW-DUCTS'
+        and ${leads.service} = 'Add-on treatments' then coalesce(${leads.promotionName}, ${leads.service})
+        else ${leads.service} end`;
+      if (service) base.push(ilike(displayService, `%${service.replace(/[\\%_]/g, "\\$&")}%`));
       if (promotion) {
         base.push(ilike(leads.promotionCode, `%${promotion.replace(/[\\%_]/g, "\\$&")}%`));
       }
@@ -3647,8 +3663,8 @@ export default async (req: Request, context: Context) => {
       const coreAreaSql = sql`(
         lower(trim(coalesce(${leads.state}, ''))) in ('', 'ga', 'georgia')
         and (
-          lower(trim(coalesce(${leads.city}, ''))) in ('stone mountain','riverdale','south clayton','jonesboro','morrow','stockbridge')
-          or substring(coalesce(${leads.zip}, '') from '[0-9]{5}') in ('30083','30087','30088','30236','30238','30250','30260','30273','30274','30281','30296')
+          lower(trim(coalesce(${leads.city}, ''))) in ('forest park','stone mountain','riverdale','south clayton','jonesboro','morrow','stockbridge')
+          or substring(coalesce(${leads.zip}, '') from '[0-9]{5}') in ('30083','30087','30088','30236','30238','30250','30260','30273','30274','30281','30296','30297')
         )
       )`;
       if (zone === "core_service_area") base.push(coreAreaSql);
@@ -3686,7 +3702,7 @@ export default async (req: Request, context: Context) => {
           city: leads.city,
           state: leads.state,
           zip: leads.zip,
-          service: leads.service,
+          service: displayService,
           promotionCode: leads.promotionCode,
           promotionName: leads.promotionName,
           totalCents: leads.totalCents,
@@ -3716,10 +3732,10 @@ export default async (req: Request, context: Context) => {
       // The values actually present, so the service and promotion menus only
       // ever offer something that will match a row.
       const serviceRows = await db
-        .selectDistinct({ value: leads.service })
+        .selectDistinct({ value: displayService })
         .from(leads)
         .where(sql`${leads.service} is not null and ${leads.service} <> ''`)
-        .orderBy(leads.service)
+        .orderBy(displayService)
         .limit(60);
       const promoRows = await db
         .selectDistinct({ value: leads.promotionCode })
@@ -3738,6 +3754,7 @@ export default async (req: Request, context: Context) => {
           ...row,
           sourceLabel: leadSourceLabel(row.source, row.sourceRef),
           statusLabel: leadStatusLabel(row.status),
+          customerNotes: routingNotes(row),
           serviceAreaZone: serviceAreaZone(row),
           attention: leadAttention(row),
           isTest: isTestLead(row)
@@ -4142,9 +4159,12 @@ async function loadLead(id: number) {
   return {
     lead: {
       ...lead.lead,
+      service: lead.lead.promotionCode === "GROW-DUCTS" && lead.lead.service === "Add-on treatments"
+        ? lead.lead.promotionName || lead.lead.service : lead.lead.service,
       assignedName: lead.assignedName,
       sourceLabel: leadSourceLabel(lead.lead.source, lead.lead.sourceRef),
       statusLabel: leadStatusLabel(lead.lead.status),
+      customerNotes: routingNotes(lead.lead),
       serviceAreaZone: serviceAreaZone(lead.lead),
       attention: leadAttention(lead.lead),
       isTest: isTestLead(lead.lead)
