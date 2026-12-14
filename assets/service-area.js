@@ -7,7 +7,7 @@
    * radius before creating an order or deposit link.
    */
   var CORE_CITIES = [
-    "stone mountain",
+    "forest park", "stone mountain",
     "riverdale",
     "south clayton",
     "jonesboro",
@@ -18,7 +18,7 @@
   var CORE_ZIPS = [
     "30083", "30087", "30088",
     "30236", "30238", "30250", "30260", "30273",
-    "30274", "30281", "30296"
+    "30274", "30281", "30296", "30297"
   ];
 
   function normalize(value) {
