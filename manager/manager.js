@@ -604,87 +604,72 @@
 
   function renderDashboard() {
     var host = document.getElementById("view-dashboard");
-    host.innerHTML = '<div class="loading">Loading…</div>';
+    var viewer = state.me;
+    host.innerHTML = '<div class="loading">Loading your workspace…</div>';
     api("dashboard").then(function (d) {
-      var s = d.stats;
-      // The request counters and the money are sent only to the roles entitled
-      // to them, so each block is drawn only when its figures actually arrived
-      // rather than being padded out with zeroes that would read as real.
+      if (state.me !== viewer) return;
+      var s = d.stats || {};
       var leadStats = d.leadStats;
       var showMoney = d.reports !== false && s.pipelineCents !== undefined;
-      var statuses = STATUS_ORDER.filter(function (k) { return d.byStatus[k]; }).map(function (k) {
+      var statuses = STATUS_ORDER.filter(function (k) { return d.byStatus && d.byStatus[k]; }).map(function (k) {
         return statusPill(k) + ' <span class="mono">' + d.byStatus[k] + "</span>";
       });
+      var go = function (view, label, primary) {
+        if (state.navigation.indexOf(view) < 0) return "";
+        return '<button type="button" class="btn ' + (primary ? 'btn-primary' : 'btn-ghost') +
+          ' btn-sm" data-goto="' + view + '">' + label + '</button>';
+      };
+      var today = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric"
+      }).format(new Date());
       host.innerHTML =
-        // What came in, before what is already on the books: a request nobody
-        // has picked up is the most perishable thing on this screen.
-        (leadStats
-          ? '<div class="stat-grid lead-stats">' +
-            stat("New leads today", leadStats.newToday) +
-            stat("Website leads", leadStats.website) +
-            stat("Follow-ups due", leadStats.followUpsDue || 0) +
-            stat("Scheduled", leadStats.scheduled) +
-            stat("Completed", leadStats.completed) +
-            "</div>"
-          : "") +
+        '<div class="dash-hero"><div><p class="dash-kicker">DCA CLEANING SOLUTIONS</p>' +
+        '<h1>Today’s workspace</h1><p class="dash-date">' + esc(today) + ' · Atlanta</p></div>' +
+        '<div class="dash-actions">' + go("leads", "Open Leads", true) +
+        go("book", "Book a job") + go("jobs", "View jobs") + '</div></div>' +
+        '<div class="dash-glance" aria-label="At a glance">' +
+        stat("Jobs today", s.jobsToday || 0) +
+        (leadStats ? stat("New leads today", leadStats.newToday || 0) +
+          stat("Follow-ups due", leadStats.followUpsDue || 0) : "") +
+        stat("Active crew", s.activeCrew || 0) + '</div>' +
+        '<div data-dashboard-warnings></div>' +
         (leadStats && leadStats.failedImports
           ? '<div class="card intake-alert"><strong>' + leadStats.failedImports +
-            (leadStats.failedImports === 1 ? " website submission" : " website submissions") +
-            " could not be imported.</strong> The submissions are still stored safely in Netlify. " +
-            '<button type="button" class="btn btn-ghost btn-sm" data-goto="leads">Open the Leads tab</button></div>'
+            (leadStats.failedImports === 1 ? " website request" : " website requests") +
+            ' not imported.</strong> Open Leads to review and retry. ' + go("leads", "Open Leads") + '</div>'
           : "") +
-        '<div class="stat-grid">' +
-        stat("Jobs today", s.jobsToday) +
-        (showMoney
-          ? stat("Open pipeline", fmtMoney(s.pipelineCents)) +
-            stat("Completed value", fmtMoney(s.completedValueCents)) +
-            stat("Payments collected", fmtMoney(s.paidCents)) +
-            stat("Outstanding balance", fmtMoney(s.outstandingCents || 0)) +
-            stat("Customers", s.customers)
-          : "") +
-        stat("Active crew", s.activeCrew) +
-        "</div>" +
-        (hasPerm("customers") ? '<div class="card"><strong>Customer invoices</strong> <button class="btn btn-primary btn-sm" data-goto="invoices">Upload photos and send an invoice</button></div>' : "") +
-        (leadStats
-          ? '<div class="card"><div class="row-between"><h3 class="section-title">New requests</h3>' +
-            '<button class="btn btn-ghost btn-sm" data-goto="leads">See all requests</button></div>' +
-            newLeadsTable(d.newLeads || []) +
-            "</div>"
-          : "") +
-        '<div class="grid-2" style="margin-top:18px">' +
-        '<div class="card"><div class="row-between"><h3 class="section-title">Upcoming jobs</h3>' +
-        (hasPerm("book")
-          ? '<button class="btn btn-primary btn-sm" data-goto="book">Book appointment</button>'
-          : "") +
-        "</div>" +
-        upcomingTable(d.upcoming) +
-        "</div>" +
-        '<div class="card"><h3 class="section-title">Job pipeline</h3><div class="chips">' +
-        (statuses.length ? statuses.join(" ") : '<span class="muted">No jobs yet</span>') +
-        "</div><h3 class=\"section-title\" style=\"margin-top:20px\">Recent activity</h3>" +
-        activityFeed(d.recentEvents) +
-        "</div></div>" +
-        mapCardHtml();
-      initJobMap(d.mapJobs || []);
+        '<div data-dashboard-actions></div>' +
+        '<section class="card dash-schedule" aria-labelledby="dash-schedule-title">' +
+          '<div class="row-between"><div><p class="dash-kicker">DISPATCH</p><h2 id="dash-schedule-title">Job schedule</h2></div>' +
+          go("maps", "Map &amp; route") + '</div><div class="dash-table-wrap">' + upcomingTable(d.upcoming || []) + '</div></section>' +
+        '<div class="dash-secondary">' +
+          '<details class="card dash-details"><summary>Pipeline &amp; recent activity</summary><div class="dash-detail-body">' +
+          '<div class="chips">' + (statuses.length ? statuses.join(" ") : '<span class="muted">No jobs yet</span>') + '</div>' +
+          activityFeed(d.recentEvents || []) + '</div></details>' +
+          '<details class="card dash-details" data-dashboard-map><summary>Job map</summary><div class="dash-detail-body">' +
+          mapCardHtml() + '</div></details>' +
+          (showMoney ? '<details class="card dash-details"><summary>Business reports</summary><div class="dash-detail-body">' +
+            '<div class="dash-glance">' + stat("Open pipeline", fmtMoney(s.pipelineCents)) +
+            stat("Completed value", fmtMoney(s.completedValueCents)) + stat("Payments collected", fmtMoney(s.paidCents)) +
+            stat("Outstanding balance", fmtMoney(s.outstandingCents || 0)) + stat("Customers", s.customers) +
+            '</div><div data-dashboard-reports></div></div></details>' : "") +
+          '<details class="card dash-details"><summary>System checks &amp; tools</summary><div class="dash-detail-body">' +
+            '<div data-dashboard-health></div>' + go("invoices", "Open invoices") + '<div data-dashboard-tools></div>' +
+          '</div></details>' +
+        '</div>';
+      var map = host.querySelector("[data-dashboard-map]");
+      var mapStarted = false;
+      map.addEventListener("toggle", function () {
+        if (!map.open || mapStarted) return;
+        mapStarted = true;
+        initJobMap(d.mapJobs || []);
+      });
+      document.dispatchEvent(new Event("dca:dashboard-ready"));
+    }).catch(function (error) {
+      if (state.me !== viewer) return;
+      host.innerHTML = '<p class="empty">Could not load the dashboard: ' + esc(error.message || "Please try again.") + '</p>' +
+        '<button type="button" class="btn btn-ghost" data-goto="dashboard">Retry</button>';
     });
-  }
-
-  // The requests nobody has booked yet, newest first. Clicking one opens it in
-  // the same drawer the Leads tab uses.
-  function newLeadsTable(rows) {
-    if (!rows.length) return '<p class="empty">No requests waiting.</p>';
-    return (
-      '<table><thead><tr><th>Customer</th><th>Phone</th><th>Service</th><th>Promotion</th>' +
-      '<th class="right">Quoted</th><th>Source</th><th>Submitted</th><th>Status</th></tr></thead><tbody>' +
-      rows.map(function (l) {
-        return '<tr class="clickable" data-lead="' + l.id + '"><td>' + esc(l.customerName) +
-          "</td><td>" + phoneText(l.phone) + '</td><td class="muted">' + esc(l.service || "—") +
-          '</td><td class="muted">' + esc(l.promotionCode || "—") + '</td><td class="right mono">' +
-          fmtMoney(l.totalCents) + '</td><td class="muted">' + esc(l.sourceLabel || l.source) +
-          '</td><td class="muted">' + fmtDate(l.submittedAt) + "</td><td>" + leadPill(l) + "</td></tr>";
-      }).join("") +
-      "</tbody></table>"
-    );
   }
 
   function stat(label, value) {
@@ -1157,11 +1142,18 @@
     var f = state.leadFilters;
     return (
       '<div class="card lead-filters" id="lead-filters">' +
-      '<div class="row-between"><h3 class="section-title">Requests</h3>' +
+      '<div class="row-between"><div><p class="dash-kicker">INBOX</p><h1 class="lead-inbox-title">Leads &amp; calls</h1></div>' +
       '<button type="button" class="btn btn-primary btn-sm" id="lead-add">Log a request</button></div>' +
-      '<div class="filter-grid">' +
+      '<div class="lead-inbox-controls">' +
+      '<div class="chips" role="group" aria-label="Inbox view">' +
+      '<button class="chip" type="button" id="lf-inbox-all" aria-pressed="true">All leads</button>' +
+      '<button class="chip" type="button" id="lf-inbox-calls" aria-pressed="false">Calls</button></div>' +
       '<label class="field"><span>Search</span><input id="lf-q" type="search" maxlength="80" ' +
-      'placeholder="Name, phone, email, promo…" value="' + esc(f.q) + '" /></label>' +
+      'placeholder="Name, phone, email, promo…" value="' + esc(f.q) + '" /></label></div>' +
+      '<p id="lf-call-help" class="lead-inbox-note" hidden>Calls already logged in DCA Pro appear here. ' +
+      '<a href="https://voice.google.com/" target="_blank" rel="noopener noreferrer">Open Google Voice call history</a> ' +
+      'to check the office line, then use Log a call to save a follow-up.</p>' +
+      '<details class="lead-inbox-filters"><summary>Filters</summary><div class="filter-grid">' +
       '<label class="field"><span>Lead source</span><select id="lf-source"></select></label>' +
       '<label class="field"><span>Service</span><select id="lf-service"></select></label>' +
       '<label class="field"><span>Promotion code</span><select id="lf-promotion"></select></label>' +
@@ -1173,11 +1165,30 @@
       '<label class="field"><span>To</span><input id="lf-to" type="date" value="' + esc(f.to) + '" /></label>' +
       "</div>" +
       '<div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" id="lf-clear">Clear filters</button></div>' +
-      "</div>"
+      "</details></div>"
     );
   }
 
+  function syncLeadInbox() {
+    var calls = state.leadFilters.source === "phone";
+    [["lf-inbox-all", !calls], ["lf-inbox-calls", calls]].forEach(function (entry) {
+      var button = document.getElementById(entry[0]);
+      button.classList.toggle("active", entry[1]);
+      button.setAttribute("aria-pressed", String(entry[1]));
+    });
+    document.getElementById("lf-call-help").hidden = !calls;
+    document.getElementById("lead-add").textContent = calls ? "Log a call" : "Log a request";
+  }
+
   function wireLeadFilters() {
+    [["lf-inbox-all", ""], ["lf-inbox-calls", "phone"]].forEach(function (entry) {
+      document.getElementById(entry[0]).addEventListener("click", function () {
+        state.leadFilters.source = entry[1];
+        state.leadFilters.status = "";
+        document.getElementById("lf-source").value = entry[1];
+        loadLeadList();
+      });
+    });
     ["lf-source", "lf-service", "lf-promotion", "lf-zone", "lf-attention", "lf-from", "lf-to"].forEach(function (id) {
       var field = document.getElementById(id);
       if (!field) return;
@@ -1203,7 +1214,9 @@
       });
       loadLeadList();
     });
-    document.getElementById("lead-add").addEventListener("click", openLeadForm);
+    document.getElementById("lead-add").addEventListener("click", function () {
+      openLeadForm(state.leadFilters.source === "phone");
+    });
   }
 
   function emptyLeadFilters() {
@@ -1219,11 +1232,17 @@
     return parts.length ? "?" + parts.join("&") : "";
   }
 
-  function loadLeadList() {
+  var latestLeadListRequest = 0;
+  function loadLeadList(page) {
     var list = document.getElementById("lead-list");
     if (!list) return;
+    syncLeadInbox();
+    var request = ++latestLeadListRequest;
+    var query = leadQuery();
+    var requestedPage = Number.isInteger(page) && page > 1 ? page : 1;
     list.innerHTML = '<div class="loading">Loading…</div>';
-    api("leads" + leadQuery()).then(function (d) {
+    api("leads" + query + (query ? "&" : "?") + "page=" + requestedPage).then(function (d) {
+      if (request !== latestLeadListRequest || !list.isConnected) return;
       state.leadVocab = { sources: d.sources, statuses: d.statuses };
       fillLeadSelect("lf-source", d.sources, state.leadFilters.source, "Every source");
       fillLeadSelect("lf-service", plainOptions(d.services), state.leadFilters.service, "Every service");
@@ -1231,9 +1250,27 @@
       document.getElementById("lf-zone").value = state.leadFilters.zone;
       document.getElementById("lf-attention").value = state.leadFilters.attention;
       list.innerHTML =
-        leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads);
+        leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
       if (d.openFailures) renderIntakeFailures();
+    }).catch(function (error) {
+      if (request !== latestLeadListRequest || !list.isConnected) return;
+      list.innerHTML = '<p class="empty">Could not load the inbox: ' + esc(error.message || "Please try again.") +
+        '</p><button class="btn btn-ghost btn-sm" type="button" data-lead-page="' + requestedPage + '">Retry</button>';
     });
+  }
+
+  function leadPagination(data) {
+    var page = Number(data.page) || 1;
+    var pageSize = Number(data.pageSize) || 50;
+    var total = Number(data.matchingTotal) || 0;
+    var pages = Math.max(1, Math.ceil(total / pageSize));
+    if (pages === 1 && page === 1) return "";
+    return '<nav aria-label="Lead pages" class="lead-pagination">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-lead-page="' + Math.max(1, page - 1) +
+      '"' + (page <= 1 ? ' disabled' : '') + '>Newer</button>' +
+      '<span class="muted">Page ' + page + ' of ' + pages + '</span>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-lead-page="' + (page + 1) +
+      '"' + (page >= pages ? ' disabled' : '') + '>Older</button></nav>';
   }
 
   function plainOptions(values) {
@@ -1283,7 +1320,8 @@
 
   function leadsTable(rows) {
     if (!rows.length) {
-      return '<div class="card"><p class="empty">No requests match these filters.</p></div>';
+      var empty = state.leadFilters.source === "phone" ? "No logged calls match these filters." : "No requests match these filters.";
+      return '<div class="card"><p class="empty">' + empty + '</p></div>';
     }
     return (
       '<div class="card"><table><thead><tr><th>Customer</th><th>Phone</th><th>Service</th>' +
@@ -1388,12 +1426,12 @@
   // A request taken by hand: a phone call, a walk-in, a note left on the desk.
   // It goes into the same table the website writes into, so it dedupes against
   // the same customers and converts to a job the same way.
-  function openLeadForm() {
+  function openLeadForm(callMode) {
     var sources = (state.leadVocab && state.leadVocab.sources) || [
       { value: "phone", label: "Phone call" }
     ];
     openModal(
-      "Log a request",
+      callMode === true ? "Log a call" : "Log a request",
       '<label class="field"><span>Where did it come from?</span><select id="nl-source">' +
         sources
           .map(function (s) {
@@ -8320,6 +8358,8 @@
       var leadRow = e.target.closest("[data-lead]");
       if (leadRow) { openLead(Number(leadRow.dataset.lead)); return; }
       if (e.target.matches("[data-close]")) { closeDrawer(); return; }
+      var leadPage = e.target.closest("[data-lead-page]");
+      if (leadPage) { loadLeadList(Number(leadPage.dataset.leadPage)); return; }
       var leadChip = e.target.closest("[data-lead-status]");
       if (leadChip && leadChip.classList.contains("chip")) {
         state.leadFilters.status = leadChip.dataset.leadStatus;

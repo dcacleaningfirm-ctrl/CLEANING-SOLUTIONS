@@ -39,7 +39,7 @@
 
   function check() {
     var app = document.getElementById("app");
-    var host = document.getElementById("view-dashboard");
+    var host = document.querySelector("[data-dashboard-health]");
     if (!app || app.hidden || !host) return;
 
     Promise.all([
@@ -73,6 +73,7 @@
     });
   }
 
+  document.addEventListener("dca:dashboard-ready", check);
   document.addEventListener("click", function (event) {
     if (event.target.closest && event.target.closest('[data-view="dashboard"]')) setTimeout(check, 100);
   });

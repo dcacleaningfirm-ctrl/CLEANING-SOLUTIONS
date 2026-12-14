@@ -3621,6 +3621,9 @@ export default async (req: Request, context: Context) => {
       const q = (url.searchParams.get("q") || "").trim();
       const zone = (url.searchParams.get("zone") || "").trim();
       const attention = (url.searchParams.get("attention") || "").trim();
+      const pageParam = url.searchParams.get("page");
+      const page = Math.max(1, Math.min(10000, /^\d{1,5}$/.test(pageParam || "") ? Number(pageParam) : 1));
+      const pageSize = pageParam === null ? 300 : 50;
 
       // Everything except the status chips, so the count on each chip says how
       // many requests that chip would show under the filters already in force.
@@ -3718,8 +3721,9 @@ export default async (req: Request, context: Context) => {
         .from(leads)
         .leftJoin(employees, eq(leads.assignedTo, employees.id))
         .where(listFilter)
-        .orderBy(desc(leads.submittedAt))
-        .limit(300);
+        .orderBy(desc(leads.submittedAt), desc(leads.id))
+        .limit(pageSize)
+        .offset((page - 1) * pageSize);
 
       const countRows = await db
         .select({ status: leads.status, count: sql<number>`cast(count(*) as int)` })
@@ -3749,7 +3753,11 @@ export default async (req: Request, context: Context) => {
         .from(intakeFailures)
         .where(eq(intakeFailures.status, "open"));
 
+      const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
       return json({
+        page,
+        pageSize,
+        matchingTotal: statusFilter ? byStatus[status] || 0 : total,
         leads: rows.map((row) => ({
           ...row,
           sourceLabel: leadSourceLabel(row.source, row.sourceRef),
@@ -3760,7 +3768,7 @@ export default async (req: Request, context: Context) => {
           isTest: isTestLead(row)
         })),
         byStatus,
-        total: Object.values(byStatus).reduce((sum, n) => sum + n, 0),
+        total,
         services: serviceRows.map((r) => r.value).filter(Boolean),
         promotions: promoRows.map((r) => r.value).filter(Boolean),
         sources: LEAD_SOURCES,

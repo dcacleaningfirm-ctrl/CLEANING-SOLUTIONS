@@ -57,14 +57,15 @@
   function installButtons() {
     if (!verifiedOwner) return;
     document.querySelectorAll(".view").forEach(function (view) {
-      if (view.querySelector(":scope > [data-owner-cleanup-wrap]")) return;
+      var target = view.id === "view-dashboard" ? view.querySelector("[data-dashboard-tools]") : view;
+      if (!target || target.querySelector(":scope > [data-owner-cleanup-wrap]")) return;
       var wrap = document.createElement("div");
       wrap.setAttribute("data-owner-cleanup-wrap", "1");
       wrap.style.display = "flex";
       wrap.style.justifyContent = "flex-end";
       wrap.style.alignItems = "center";
       wrap.appendChild(cleanupButton());
-      view.insertBefore(wrap, view.firstChild);
+      target.insertBefore(wrap, target.firstChild);
     });
   }
 

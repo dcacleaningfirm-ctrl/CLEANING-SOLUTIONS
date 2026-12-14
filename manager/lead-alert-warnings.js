@@ -47,6 +47,7 @@
 
     ["dashboard", "leads"].forEach(function (viewName) {
       var host = document.getElementById("view-" + viewName);
+      if (host && viewName === "dashboard") host = host.querySelector("[data-dashboard-warnings]");
       if (!host) return;
       var first = data.failures[0] || {};
       var leadText = first.leadId ? " Lead #" + first.leadId + " needs a manual call." : " A lead needs a manual call.";
@@ -81,6 +82,7 @@
       .catch(function () {});
   }
 
+  document.addEventListener("dca:dashboard-ready", check);
   document.addEventListener("click", function (event) {
     var resolve = event.target.closest && event.target.closest("[data-resolve-lead-alert]");
     if (resolve) {

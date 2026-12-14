@@ -41,8 +41,8 @@
   }
 
   function paint(data) {
-    var host = document.getElementById("view-dashboard");
-    if (!host || !host.children.length || document.getElementById("source-performance-panel")) return;
+    var host = document.querySelector("[data-dashboard-reports]");
+    if (!host || document.getElementById("source-performance-panel")) return;
 
     var panel = document.createElement("div");
     panel.id = "source-performance-panel";
@@ -64,8 +64,8 @@
   }
 
   function load() {
-    var host = document.getElementById("view-dashboard");
-    if (!host || !host.children.length || document.getElementById("source-performance-panel")) return;
+    var host = document.querySelector("[data-dashboard-reports]");
+    if (!host || document.getElementById("source-performance-panel")) return;
     if (cache && Date.now() - loadedAt < 60000) {
       paint(cache);
       return;
@@ -96,9 +96,15 @@
   if (dashboard && typeof MutationObserver === "function") {
     new MutationObserver(function () { setTimeout(load, 0); }).observe(dashboard, { childList: true });
   }
+  document.addEventListener("dca:dashboard-ready", load);
   document.addEventListener("click", function (event) {
     var tab = event.target && event.target.closest ? event.target.closest('[data-view="dashboard"]') : null;
     if (tab) setTimeout(load, 25);
   });
+  var app = document.getElementById("app");
+  if (app && typeof MutationObserver === "function") {
+    new MutationObserver(function () { if (app.hidden) { cache = null; loadedAt = 0; } })
+      .observe(app, { attributes: true, attributeFilter: ["hidden"] });
+  }
   setTimeout(load, 250);
 })();

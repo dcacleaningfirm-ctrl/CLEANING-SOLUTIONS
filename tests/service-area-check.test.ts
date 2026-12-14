@@ -47,6 +47,19 @@ test("address verification accepts local properties and rejects distant, partial
   const local = { address: "875 Main Street", city: "Stone Mountain", state: "GA", zip: "30083" };
   assert.equal(await checkServiceAddress(local), null);
   assert.equal(await checkServiceAddressText("875 Main Street, Stone Mountain, GA 30083"), null);
+  // Use synthetic, geocoded Georgia coordinates; do not call Google or write bookings.
+  lng = -84.388;
+  lat = 33.749 + (50.1 / 69.0934);
+  assert.equal(await checkServiceAddress(local), null);
+  assert.equal(await checkServiceAddressText("875 Main Street"), null);
+  lat = 33.749 + (62.99 / 69.0934);
+  assert.equal(await checkServiceAddress(local), null);
+  assert.equal(await checkServiceAddressText("875 Main Street"), null);
+  lat = 33.749 + (63.01 / 69.0934);
+  const beyond = await checkServiceAddress(local);
+  assert.equal(beyond?.status, 422);
+  assert.match(beyond?.error ?? "", /63-mile/);
+  assert.match((await checkServiceAddressText("875 Main Street"))?.error ?? "", /63-mile/);
   lat = 32.0809; lng = -81.0912;
   assert.equal((await checkServiceAddress(local))?.status, 422);
   lat = 33.808; lng = -84.17; region = "IN";

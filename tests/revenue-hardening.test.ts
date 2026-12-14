@@ -25,7 +25,7 @@ assert.match(managerRefund, /reconcileCloverRefundForPayment/);
 assert.match(alertApi, /lead_alert/);
 assert.match(alertApi, /status, "failed"/);
 assert.match(managerIndex, /lead-alert-warnings\.js\?v=\d+/);
-assert.match(managerIndex, /funnel-health\.js\?v=1/);
+assert.match(managerIndex, /funnel-health\.js\?v=\d+/);
 assert.match(ownerCleanup, /data-owner-delete-type/);
 assert.match(ownerCleanup, /data-owner-sync-payment/);
 assert.match(ownerCleanup, /manager-cleanup-detail/);

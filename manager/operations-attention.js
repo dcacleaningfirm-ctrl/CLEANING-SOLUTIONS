@@ -51,7 +51,7 @@
   }
 
   function render(data) {
-    var host = document.getElementById("view-dashboard");
+    var host = document.querySelector("[data-dashboard-actions]");
     if (!host) return;
     remove();
     var node = document.createElement("section");
@@ -96,7 +96,7 @@
 
   function load() {
     var app = document.getElementById("app");
-    var host = document.getElementById("view-dashboard");
+    var host = document.querySelector("[data-dashboard-actions]");
     if (!app || app.hidden || !host) return;
     fetch("/api/operations-attention", { credentials: "same-origin", cache: "no-store" })
       .then(function (res) {
@@ -110,6 +110,7 @@
       .catch(function () {});
   }
 
+  document.addEventListener("dca:dashboard-ready", load);
   document.addEventListener("click", function (event) {
     if (event.target.closest && event.target.closest('[data-view="dashboard"]')) setTimeout(load, 120);
   });

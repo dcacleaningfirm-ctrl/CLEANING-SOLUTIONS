@@ -17,7 +17,7 @@
   function render(data, transportError) {
     last = data || null;
     removeCard();
-    var host = document.getElementById("view-dashboard");
+    var host = document.querySelector("[data-dashboard-health]");
     if (!host) return;
 
     var ok = Boolean(data && data.ok);
@@ -62,6 +62,7 @@
       .catch(function (error) { render(null, error.message || "Health check could not be reached."); });
   }
 
+  document.addEventListener("dca:dashboard-ready", check);
   document.addEventListener("click", function (event) {
     var tab = event.target.closest && event.target.closest('[data-view="dashboard"]');
     if (tab) setTimeout(check, 100);

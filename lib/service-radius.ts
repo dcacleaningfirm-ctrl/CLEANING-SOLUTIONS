@@ -1,7 +1,7 @@
 // Straight-line distance from the business's service center. Booking decisions
 // use the geocoded service address, never the visitor IP location. Public
 // marketing pages remain accessible to customers and search crawlers.
-export const SERVICE_RADIUS_MILES = 50;
+export const SERVICE_RADIUS_MILES = 63;
 export const DEFAULT_SERVICE_CENTER = { latitude: 33.749, longitude: -84.388 }; // Atlanta
 
 export function serviceCenterFrom(value: string | undefined | null) {
