@@ -638,8 +638,10 @@ export function renderSms(
   link: string
 ): string {
   let body = fillTemplate(campaign.smsBody || "", campaign, customer, link).trim();
-  if (!body.toLowerCase().includes("dca")) body = `${BUSINESS_NAME}: ${body}`;
-  if (link && !body.includes(link)) body = `${body} ${link}`;
+  if (!/\bdca\b/i.test(body.replace(/https?:\/\/\S+/gi, ""))) body = `${BUSINESS_NAME}: ${body}`;
+  // A direct Grow request already takes the recipient to the advertised price.
+  const hasGrowOffer = /https:\/\/(?:www\.)?dcacleaningsolutions\.com\/grow-request\?offer=GROW-(?:CARPET|DUCTS)\b/i.test(body);
+  if (link && !hasGrowOffer && !body.includes(link)) body = `${body} ${link}`;
   if (!/\bstop\b/i.test(body)) body = `${body} Reply STOP to opt out.`;
   return body.trim();
 }
