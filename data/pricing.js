@@ -200,7 +200,7 @@ window.DCA_PRICING = Object.freeze({
     Object.freeze({
       code: "CARPET199",
       kind: "carpet",
-      name: "Whole-home carpet cleaning special",
+      name: "5 carpeted areas",
       price: 199.00,
       includedAreas: 5,
       summary: "Up to 5 carpeted areas cleaned in one visit.",
@@ -215,7 +215,7 @@ window.DCA_PRICING = Object.freeze({
     Object.freeze({
       code: "CARPET350",
       kind: "carpet",
-      name: "Whole-home carpet cleaning special",
+      name: "10 carpeted areas with shampoo",
       price: 350.00,
       includedAreas: 10,
       summary: "Up to 10 carpeted areas, with shampoo treatment and deodorizer included.",
@@ -231,7 +231,7 @@ window.DCA_PRICING = Object.freeze({
     Object.freeze({
       code: "DUCT299",
       kind: "duct",
-      name: "Whole-home air duct cleaning special",
+      name: "Whole-system air duct cleaning",
       price: 299.00,
       /* The first and second systems are the same price; a third is added at
          the lower rate. Three is as far as the published totals go, so the
