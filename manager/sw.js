@@ -7,7 +7,7 @@
  *
  * Bump VERSION to push a new shell to every installed phone.
  */
-var VERSION = "dca-manager-v29";
+var VERSION = "dca-manager-v30";
 var SHELL = [
   "/manager/",
   "/manager/manager.css",

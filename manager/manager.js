@@ -148,6 +148,57 @@
     });
   }
 
+  // A pin is a per-account, per-device preference, never a sign-in credential.
+  var callsPinned = false;
+
+  function callsPinKey() {
+    if (!state.me || state.me.mustChangePin || !state.me.id ||
+        !hasPerm("leads") || state.navigation.indexOf("leads") < 0) return "";
+    return "dca-manager:pinned-calls:" + state.me.id;
+  }
+
+  function restoreCallsPin() {
+    var key = callsPinKey();
+    callsPinned = false;
+    if (key) {
+      try { callsPinned = localStorage.getItem(key) === "1"; } catch (_) {}
+    }
+    syncCallsPin();
+  }
+
+  function syncCallsPin() {
+    var available = Boolean(callsPinKey());
+    document.getElementById("pinned-calls").hidden = !available || !callsPinned;
+    var pin = document.getElementById("lf-pin-calls");
+    if (!pin) return;
+    pin.hidden = !available;
+    pin.setAttribute("aria-pressed", String(available && callsPinned));
+    pin.textContent = available && callsPinned ? "Calls pinned" : "Pin Calls";
+  }
+
+  function toggleCallsPin() {
+    var key = callsPinKey();
+    if (!key) return;
+    callsPinned = !callsPinned;
+    try {
+      if (callsPinned) localStorage.setItem(key, "1");
+      else localStorage.removeItem(key);
+    } catch (_) {
+      toast("This browser can only keep the pin while DCA Pro is open.");
+    }
+    syncCallsPin();
+  }
+
+  function openPinnedCalls() {
+    if (!callsPinned || !callsPinKey()) return;
+    clearTimeout(state.leadTimer);
+    state.leadFilters = emptyLeadFilters();
+    state.leadFilters.source = "phone";
+    // Rebuild the filter controls so an old search cannot hide pinned calls.
+    document.getElementById("view-leads").innerHTML = "";
+    switchView("leads");
+  }
+
   // ---------- helpers ----------
   function api(path, options) {
     options = options || {};
@@ -503,6 +554,11 @@
     state.navigation = [];
     state.canManage = false;
     forcingPinChange = false;
+    callsPinned = false;
+    syncCallsPin();
+    clearTimeout(state.leadTimer);
+    state.leadFilters = emptyLeadFilters();
+    document.getElementById("view-leads").innerHTML = "";
     document.getElementById("view-customers").innerHTML = "";
     document.getElementById("view-crew").innerHTML = "";
     document.getElementById("view-dashboard").innerHTML = "";
@@ -1135,6 +1191,7 @@
         leadFilterHtml() + '<div id="lead-list"><div class="loading">Loading…</div></div>';
       wireLeadFilters();
     }
+    syncCallsPin();
     loadLeadList();
   }
 
@@ -1147,7 +1204,9 @@
       '<div class="lead-inbox-controls">' +
       '<div class="chips" role="group" aria-label="Inbox view">' +
       '<button class="chip" type="button" id="lf-inbox-all" aria-pressed="true">All leads</button>' +
-      '<button class="chip" type="button" id="lf-inbox-calls" aria-pressed="false">Calls</button></div>' +
+      '<button class="chip" type="button" id="lf-inbox-calls" aria-pressed="false">Calls</button>' +
+      '<button class="chip calls-pin-toggle" type="button" id="lf-pin-calls" ' +
+      'aria-label="Pin Calls" aria-pressed="false" hidden>Pin Calls</button></div>' +
       '<label class="field"><span>Search</span><input id="lf-q" type="search" maxlength="80" ' +
       'placeholder="Name, phone, email, promo…" value="' + esc(f.q) + '" /></label></div>' +
       '<p id="lf-call-help" class="lead-inbox-note" hidden>Calls already logged in DCA Pro appear here. ' +
@@ -1189,6 +1248,7 @@
         loadLeadList();
       });
     });
+    document.getElementById("lf-pin-calls").addEventListener("click", toggleCallsPin);
     ["lf-source", "lf-service", "lf-promotion", "lf-zone", "lf-attention", "lf-from", "lf-to"].forEach(function (id) {
       var field = document.getElementById(id);
       if (!field) return;
@@ -7985,6 +8045,7 @@
         // Every tab this role cannot open comes off the bar before the app is
         // shown, so nothing flashes up and then disappears.
         applyNavigation();
+        restoreCallsPin();
         showApp();
         document.getElementById("owner-phone-alerts").hidden = Boolean(d.employee.mustChangePin);
         // A temporary code gets no further than this. The dialog goes up before
@@ -7993,7 +8054,8 @@
           forcePinChange();
           return;
         }
-        switchView(initialView());
+        if (!new URLSearchParams(location.search).has("view") && callsPinned) openPinnedCalls();
+        else switchView(initialView());
         // If the customers tab was already on screen from an earlier session,
         // its search card is still in the page and would keep whatever button
         // the last account was entitled to. Settle it against this one.
@@ -8021,6 +8083,7 @@
     document.getElementById("logout").addEventListener("click", function () {
       api("logout", { method: "POST" }).finally(showLogin);
     });
+    document.getElementById("pinned-calls").addEventListener("click", openPinnedCalls);
     document.getElementById("tabs").addEventListener("click", function (e) {
       if (e.target.dataset.view) switchView(e.target.dataset.view);
     });

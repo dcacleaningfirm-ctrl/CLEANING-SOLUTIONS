@@ -1404,3 +1404,10 @@ tbody tr.clickable:hover { background: var(--surface-2); }
 .lead-inbox-filters .filter-grid { margin-top: .65rem; }
 .lead-pagination { display: flex; justify-content: center; align-items: center; gap: .8rem; margin-top: 1rem; }
 #lead-list > .card { overflow-x: auto; }
+
+
+/* Calls pin stays in the fixed app navigation, outside the scrolling tabs. */
+.pinned-calls { min-height: 44px; white-space: nowrap; color: var(--amber); border-color: var(--amber); }
+.calls-pin-toggle { min-height: 44px; white-space: nowrap; }
+.calls-pin-toggle[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); }
+.pinned-calls:focus-visible, .calls-pin-toggle:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
