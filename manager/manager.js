@@ -1425,7 +1425,7 @@
 
   function followUpPill(l) {
     if (l.attention === "closed") return '<span class="muted">—</span>';
-    if (l.attention === "due") return '<span class="pill follow-due">' + (l.status === "new" ? "Call now" : "Due now") + "</span>";
+    if (l.attention === "due") return '<span class="pill follow-due">Due now</span>';
     if (l.nextFollowUpAt) return '<span class="pill follow-set">' + esc(fmtDate(l.nextFollowUpAt)) + "</span>";
     return '<span class="muted">' + esc(timeAgo(l.submittedAt)) + "</span>";
   }
