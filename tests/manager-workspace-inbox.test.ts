@@ -69,3 +69,63 @@ test("inbox pagination preserves authorization and latest-first stable ordering"
   assert.match(section, /\.orderBy\(desc\(leads\.submittedAt\), desc\(leads\.id\)\)\s*\.limit\(pageSize\)\s*\.offset\(\(page - 1\) \* pageSize\)/);
   assert.match(section, /matchingTotal: statusFilter \? byStatus\[status\] \|\| 0 : total/);
 });
+
+test("Calls pin persists per authorized account and opens an unfiltered phone inbox", () => {
+  const nodes: Record<string, any> = {};
+  const node = (id: string) => nodes[id] ||= {
+    hidden: true, innerHTML: "", textContent: "",
+    setAttribute(_key: string, value: string) { this.pressed = value; },
+  };
+  const data = new Map<string, string>();
+  const state: any = {
+    me: { id: "office-1" }, navigation: ["dashboard", "leads"], permissions: ["leads"],
+    leadFilters: { q: "old customer", source: "web" },
+  };
+  const views: string[] = [];
+  const ctx = vm.createContext({
+    state, document: { getElementById: node },
+    localStorage: {
+      getItem: (key: string) => data.get(key),
+      setItem: (key: string, value: string) => data.set(key, value),
+      removeItem: (key: string) => data.delete(key),
+    },
+    clearTimeout,
+    hasPerm: (p: string) => state.permissions.includes(p),
+    switchView: (v: string) => views.push(v),
+  });
+  const run = (script: string) => vm.runInContext(script, ctx);
+  run(between("  // A pin is a per-account", "  // ---------- helpers") +
+    between("  function emptyLeadFilters()", "  function leadQuery()"));
+  run("restoreCallsPin()");
+  assert.equal(node("pinned-calls").hidden, true);
+  run("toggleCallsPin()");
+  assert.equal(node("pinned-calls").hidden, false);
+  assert.equal(node("lf-pin-calls").pressed, "true");
+  run("restoreCallsPin(); openPinnedCalls()");
+  assert.deepEqual(views, ["leads"]);
+  assert.equal(state.leadFilters.source, "phone");
+  assert.equal(state.leadFilters.q, "");
+  state.me = { id: "office-2" };
+  run("restoreCallsPin()");
+  assert.equal(node("pinned-calls").hidden, true);
+  state.me = { id: "office-1", mustChangePin: true };
+  run("restoreCallsPin(); openPinnedCalls()");
+  assert.equal(node("pinned-calls").hidden, true);
+  state.me = { id: "office-1" };
+  state.permissions = [];
+  run("restoreCallsPin(); toggleCallsPin(); openPinnedCalls()");
+  assert.equal(node("lf-pin-calls").hidden, true);
+  assert.deepEqual(views, ["leads"]);
+  state.permissions = ["leads"];
+  run("restoreCallsPin(); toggleCallsPin(); restoreCallsPin()");
+  assert.equal(node("pinned-calls").hidden, true);
+  assert.equal(data.size, 0);
+});
+
+test("Calls pin controls ship in the app shell, without any token or PIN storage", () => {
+  const shell = readFileSync(new URL("../manager/index.html", import.meta.url), "utf8");
+  assert.match(shell, /id="pinned-calls" hidden>Calls<\/button>/);
+  assert.match(manager, /id="lf-pin-calls"/);
+  assert.match(manager, /!new URLSearchParams\(location.search\).has\("view"\) && callsPinned/);
+  assert.match(between("  // A pin is a per-account", "  // ---------- helpers"), /localStorage\.setItem\(key, "1"\)/);
+});
