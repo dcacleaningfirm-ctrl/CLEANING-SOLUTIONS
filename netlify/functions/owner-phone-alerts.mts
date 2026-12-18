@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { employees } from "../../db/schema.js";
 import { readSessionCookie } from "../../lib/manager-session.js";
-import { publicPushKey, removeDevice, saveDevice, sendTrackedPhonePush, validDevice } from "../../lib/owner-push.js";
+import { publicPushKey, isDeviceRegistered, removeDevice, saveDevice, sendTrackedPhonePush, validDevice } from "../../lib/owner-push.js";
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
@@ -17,7 +17,9 @@ export default async (req: Request) => {
   if (req.method !== "POST" || req.headers.get("origin") !== new URL(req.url).origin) return reply({error:"Invalid request"}, 403);
   const request = await req.json().catch(() => null);
   if (!validDevice(request?.device)) return reply({error:"Unsupported phone subscription"}, 400);
-  if (request.action === "disable") {
+  if (request.action === "status") {
+    return reply({ registered: await isDeviceRegistered(request.device, session.employeeId) });
+  } else if (request.action === "disable") {
     await removeDevice(request.device.endpoint);
   } else if (request.action === "enable") {
     const failure = await sendTrackedPhonePush(
