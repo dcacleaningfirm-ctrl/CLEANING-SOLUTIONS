@@ -161,3 +161,30 @@ export async function alertJobAssignment(assignedTo: number | null | undefined, 
 export function alertOfficePhone(body: string, view: string) {
   return notifyPhones(body, view, undefined, true);
 }
+
+/** Manager-entered payments only. This cannot delay or fail the payment response. */
+export function queueOfficeRecordedPaymentAlert(
+  context: { waitUntil?: (task: Promise<void>) => void },
+  jobId: number,
+  cloverChargeId?: string | null
+) {
+  try {
+    if (typeof context.waitUntil !== "function") {
+      console.warn("Could not schedule the office payment phone alert", { jobId });
+      return;
+    }
+    context.waitUntil(Promise.resolve().then(async () => {
+      if (cloverChargeId) {
+        // A Clover retry must not produce two notifications, even if two
+        // successful requests overlap before the database's duplicate lookup.
+        const claim = await store().setJSON(
+          "manager-payment-alerts/" + keyFor(cloverChargeId), true, { onlyIfNew: true }
+        );
+        if (!claim.modified) return;
+      }
+      await notifyPhones("A payment was recorded. Open DCA Pro for details.", "dashboard", undefined, true, jobId);
+    }).catch(() => console.warn("Could not send the office payment phone alert", { jobId })));
+  } catch {
+    console.warn("Could not schedule the office payment phone alert", { jobId });
+  }
+}
