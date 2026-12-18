@@ -1,8 +1,10 @@
 import type { Config } from "@netlify/functions";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { notifications } from "../../db/schema.js";
 import { permissionsFor, readSessionCookie } from "../../lib/manager-session.js";
+
+const alertKinds = ["lead_alert", "phone_push", "phone_push_test"];
 
 function json(body: unknown, init: ResponseInit = {}) {
   return new Response(JSON.stringify(body), {
@@ -36,7 +38,7 @@ export default async (req: Request) => {
       .from(notifications)
       .where(eq(notifications.id, notificationId))
       .limit(1);
-    if (!row || row.kind !== "lead_alert") return json({ error: "Lead alert not found" }, { status: 404 });
+    if (!row || !alertKinds.includes(row.kind)) return json({ error: "Alert not found" }, { status: 404 });
     if (row.status === "resolved") return json({ ok: true, alreadyResolved: true });
 
     await db
@@ -49,13 +51,14 @@ export default async (req: Request) => {
   const rows = await db
     .select({
       id: notifications.id,
+      kind: notifications.kind,
       body: notifications.body,
       error: notifications.error,
       recipient: notifications.recipient,
       createdAt: notifications.createdAt
     })
     .from(notifications)
-    .where(and(eq(notifications.kind, "lead_alert"), eq(notifications.status, "failed")))
+    .where(and(inArray(notifications.kind, alertKinds), eq(notifications.status, "failed")))
     .orderBy(desc(notifications.createdAt))
     .limit(20);
 
@@ -63,6 +66,7 @@ export default async (req: Request) => {
     const match = String(row.body || "").match(/Lead #(\d+)/i);
     return {
       id: row.id,
+      kind: row.kind,
       leadId: match ? Number(match[1]) : null,
       body: row.body,
       error: row.error,

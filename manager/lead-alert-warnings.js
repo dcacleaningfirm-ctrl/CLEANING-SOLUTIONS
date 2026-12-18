@@ -50,7 +50,11 @@
       if (host && viewName === "dashboard") host = host.querySelector("[data-dashboard-warnings]");
       if (!host) return;
       var first = data.failures[0] || {};
+      var phoneFailure = first.kind === "phone_push" || first.kind === "phone_push_test";
       var leadText = first.leadId ? " Lead #" + first.leadId + " needs a manual call." : " A lead needs a manual call.";
+      var guidance = phoneFailure
+        ? " Reopen DCA Pro on the affected phone and tap Phone alerts to reconnect or send a test."
+        : leadText;
       var box = document.createElement("div");
       box.setAttribute("data-lead-alert-warning", "1");
       box.style.border = "1px solid #ef4444";
@@ -59,8 +63,8 @@
       box.style.marginBottom = "14px";
       box.style.background = "rgba(239,68,68,.10)";
       box.innerHTML =
-        '<strong style="color:#f87171">Office alert failed — CALL NEEDED</strong>' +
-        '<div style="margin-top:4px">' + data.count + ' failed new-lead SMS alert' + (data.count === 1 ? "" : "s") + '.' + esc(leadText) + '</div>' +
+         '<strong style="color:#f87171">' + (phoneFailure ? "Phone alert failed — CHECK DEVICE" : "Office alert failed — CALL NEEDED") + '</strong>' +
+        '<div style="margin-top:4px">' + data.count + ' unresolved alert failure' + (data.count === 1 ? "" : "s") + '.' + esc(guidance) + '</div>' +
         (first.error ? '<div class="muted" style="margin-top:4px">Latest error: ' + esc(first.error) + '</div>' : "") +
         '<div style="margin-top:10px"><button type="button" class="btn btn-ghost btn-sm" data-resolve-lead-alert="' + esc(first.id) + '">Mark resolved</button></div>';
       host.insertBefore(box, host.firstChild);

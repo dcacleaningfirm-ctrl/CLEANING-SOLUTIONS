@@ -10,6 +10,7 @@ export interface Device {
 }
 
 const store = () => getStore({ name: "manager-owner-push", consistency: "strong" });
+const MISSING_OWNER_DEVICE = "No phone registered for the owner. Open DCA Pro on the owner’s phone and turn on alerts.";
 const keyFor = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex");
 
 export function validDevice(device: Device): boolean {
@@ -46,8 +47,26 @@ export async function sendToDevice(device: Device, body: string, view: string) {
 
 export async function saveDevice(device: Device, employeeId: number) {
   const key = keyFor(device.endpoint);
-  await store().delete("devices/" + key);
   await store().setJSON("team/" + key, { endpoint: device.endpoint, keys: device.keys, employeeId });
+  await store().delete("devices/" + key);
+  // A successful reconnect closes only the missing-device warning for this
+  // account, not unrelated delivery failures.
+  try {
+    const [{ db }, { notifications }, { and, eq }] = await Promise.all([
+      import("../db/index.js"), import("../db/schema.js"), import("drizzle-orm")
+    ]);
+    await db.update(notifications).set({ status: "resolved", error: null }).where(and(
+      eq(notifications.kind, "phone_push"), eq(notifications.status, "failed"),
+      eq(notifications.recipient, "Team member #" + employeeId), eq(notifications.error, MISSING_OWNER_DEVICE)
+    ));
+  } catch { console.warn("Could not resolve missing phone registration warning"); }
+}
+// A browser subscription can survive a sign-out, failed registration, or site
+// migration. Only treat it as connected when it belongs to this signed-in user.
+export async function isDeviceRegistered(subscription: Device, employeeId: number) {
+  const device = await store().get("team/" + keyFor(subscription.endpoint), { type: "json" }) as (Device & { employeeId?: number }) | null;
+  return Boolean(device && validDevice(device) && device.employeeId === employeeId
+    && device.keys.p256dh === subscription.keys.p256dh && device.keys.auth === subscription.keys.auth);
 }
 export async function removeDevice(endpoint: string) { await Promise.all(["devices/", "team/"].map(prefix => store().delete(prefix + keyFor(endpoint)))); }
 
@@ -77,12 +96,26 @@ export async function sendTrackedPhonePush(
   );
 }
 
+async function recordMissingOwnerPhone(employeeId: number) {
+  const [{ db }, { notifications }, { and, eq }] = await Promise.all([
+    import("../db/index.js"), import("../db/schema.js"), import("drizzle-orm")
+  ]);
+  const recipient = "Team member #" + employeeId;
+  const [existing] = await db.select({ id: notifications.id }).from(notifications).where(and(
+    eq(notifications.kind, "phone_push"), eq(notifications.status, "failed"),
+    eq(notifications.recipient, recipient), eq(notifications.error, MISSING_OWNER_DEVICE)
+  )).limit(1);
+  if (!existing) await db.insert(notifications).values({
+    kind: "phone_push", channel: "push", recipient, body: "Phone alert unavailable",
+    status: "failed", provider: "web-push", error: MISSING_OWNER_DEVICE,
+  });
+}
+
 async function notifyPhones(body: string, view: string, assignedTo?: number, includeOffice = false, jobId?: number) {
   try {
     const blobs = store();
     const lists = await Promise.all(["devices/", "team/"].map(prefix => blobs.list({ prefix })));
     const devices = lists.flatMap(list => list.blobs);
-    if (!devices.length) return;
     const [{ db }, { employees }, { eq }, { isOwner }] = await Promise.all([
       import("../db/index.js"), import("../db/schema.js"), import("drizzle-orm"), import("./manager-session.js")
     ]);
@@ -93,13 +126,27 @@ async function notifyPhones(body: string, view: string, assignedTo?: number, inc
     if (includeOffice) for (const id of assignmentRecipients(staff)) recipients.add(id);
     // Subscriptions created before team alerts belonged exclusively to the owner.
     const legacyOwner = assignedTo === undefined ? owners.length > 0 : owners.length === 1 && recipients.has(owners[0].id);
-    await Promise.all(devices.map(async ({ key }) => {
-      const device: (Device & {employeeId?: number}) | null = await blobs.get(key, { type: "json" });
-      if (!device || !shouldNotifyDevice(device.employeeId, recipients, legacyOwner)) return;
+    const missingOwners = new Set(owners.filter(person => recipients.has(person.id)).map(person => person.id));
+    const registeredEndpoints = new Set<string>();
+    // Prefer the account-bound subscription if a legacy copy still exists.
+    devices.sort((a,b) => Number(b.key.startsWith("team/")) - Number(a.key.startsWith("team/")));
+    const subscriptions = await Promise.all(devices.map(async ({key}) => ({
+      key, device: await blobs.get(key, { type: "json" }) as (Device & {employeeId?: number}) | null
+    })));
+    await Promise.all(subscriptions.map(async ({ device }) => {
+      if (!device || !validDevice(device) || registeredEndpoints.has(device.endpoint)) return;
+      // Keep ownership of a known device even if it is not in this event’s
+      // recipient list; never send a legacy copy to a different account.
+      registeredEndpoints.add(device.endpoint);
+      if (!shouldNotifyDevice(device.employeeId, recipients, legacyOwner)) return;
+      if (device.employeeId !== undefined) missingOwners.delete(device.employeeId);
+      else if (owners.length === 1) missingOwners.delete(owners[0].id);
       const failure = await sendTrackedPhonePush(device, body, view, { employeeId: device.employeeId, jobId });
-      if (failure?.expired) await blobs.delete(key);
+      if (failure?.expired) await removeDevice(device.endpoint);
       else if (failure) console.warn("Owner phone alert failed", { status: failure.status });
     }));
+    await Promise.all([...missingOwners].map(employeeId => recordMissingOwnerPhone(employeeId)
+      .catch(() => console.warn("Could not record missing phone registration"))));
   } catch { console.warn("Owner phone alerts unavailable"); }
 }
 
