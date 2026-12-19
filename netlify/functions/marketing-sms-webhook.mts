@@ -160,6 +160,10 @@ export default async (req: Request, context: Context) => {
       return { id: lead.id, message, name: customer?.name || from };
     });
     if (saved) {
+      try {
+        const { alertOfficePhone } = await import("../../lib/owner-push.js");
+        await alertOfficePhone("A customer text reply is ready for follow-up.", "leads");
+      } catch { console.warn("SMS reply phone alert failed"); }
       const alert = `CUSTOMER TEXT REPLY — SHACOLE REVIEW\n${saved.name}\n${from}\n${saved.message}\nLead #${saved.id}\nhttps://www.dcacleaningsolutions.com/manager/`;
       try {
         const deliveries = await deliverMetaLeadAlert(alert, SHACOLE_NUMBER, "info@dcacleaningsolutions.com");

@@ -10,8 +10,9 @@ type Prospect = {
 };
 
 async function importPage(rows: Prospect[], campaign: string, assignedTo: number | null) {
-  if (!rows.length) return;
-  await db.transaction(async tx => {
+  if (!rows.length) return 0;
+  return db.transaction(async tx => {
+    let fresh = 0;
     // Serialize concurrent imports without introducing a second lead store.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('dca-explee-import'))`);
     const previous = await tx.select({ id: leads.id, ref: leads.sourceRef, raw: leads.raw })
@@ -38,9 +39,13 @@ async function importPage(rows: Prospect[], campaign: string, assignedTo: number
         }).returning({ id: leads.id });
         id = created.id;
       }
-      if (!prior?.hotAt || Date.parse(prior.hotAt) < time) await tx.insert(leadEvents).values({ leadId: id, kind: "note", message: "Explee · " + campaign + "\n" + detail });
+      if (!prior?.hotAt || Date.parse(prior.hotAt) < time) {
+        fresh++;
+        await tx.insert(leadEvents).values({ leadId: id, kind: "note", message: "Explee · " + campaign + "\n" + detail });
+      }
       byPerson.set(row.person_id, { id, ref: row.person_id, raw });
     }
+    return fresh;
   });
 }
 
@@ -68,8 +73,13 @@ export default async () => {
   }
   // Oldest first: if interrupted, the next poll resumes from committed rows.
   rows.sort((a,b)=>Date.parse(a.became_hot_at)-Date.parse(b.became_hot_at));
+  let fresh = 0;
   for (const row of rows) {
-    await importPage([row],campaigns.get(row.campaign_id) || "Explee campaign "+row.campaign_id,owner?.id ?? null);
+    fresh += await importPage([row],campaigns.get(row.campaign_id) || "Explee campaign "+row.campaign_id,owner?.id ?? null);
+  }
+  if (fresh) {
+    const { alertOfficePhone } = await import("../../lib/owner-push.js");
+    await alertOfficePhone(fresh + " new or updated Explee hot lead(s) are ready for review.", "leads");
   }
 };
 

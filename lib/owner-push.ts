@@ -41,7 +41,7 @@ export async function sendToDevice(device: Device, body: string, view: string) {
   const keys = await signingKeys();
   await webpush.sendNotification(device, JSON.stringify({ body, view }), {
     vapidDetails: { subject: "mailto:info@dcacleaningsolutions.com", ...keys },
-    timeout: 5000, TTL: 600
+    timeout: 5000, TTL: 600, urgency: "high"
   });
 }
 
@@ -74,7 +74,7 @@ export async function sendTrackedPhonePush(
   device: Device, body: string, view: string,
   meta: { employeeId?: number; jobId?: number; test?: boolean } = {},
 ) {
-  return trackPhonePushAttempt(
+  const failure = await trackPhonePushAttempt(
     () => sendToDevice(device, body, view),
     async ({ reason }) => {
       const [{ db }, { notifications }] = await Promise.all([
@@ -94,6 +94,17 @@ export async function sendTrackedPhonePush(
     },
     () => console.warn("Could not record phone alert failure"),
   );
+  // A provider acceptance is not proof the phone displayed the alert. Keep a
+  // per-recipient receipt without recording the subscription or customer data.
+  if (!failure) {
+    const recipient = meta.employeeId === undefined ? "Owner phone" : "Team member #" + meta.employeeId;
+    console.log("Phone push accepted", { recipient, view, test: Boolean(meta.test) });
+    try {
+      const [{db},{notifications}] = await Promise.all([import("../db/index.js"),import("../db/schema.js")]);
+      await db.insert(notifications).values({jobId:meta.jobId,kind:"phone_push_delivery",channel:"push",recipient,body:"Push provider accepted " + view + " alert",status:"sent",provider:"web-push"});
+    } catch { console.warn("Could not record push acceptance", {recipient,view}); }
+  } else console.warn("Phone push failed", {recipient:meta.employeeId === undefined ? "Owner phone" : "Team member #" + meta.employeeId,view,status:failure.status});
+  return failure;
 }
 
 async function recordMissingOwnerPhone(employeeId: number) {
@@ -122,10 +133,11 @@ async function notifyPhones(body: string, view: string, assignedTo?: number, inc
     const staff = await db.select({ id: employees.id, role: employees.role, email: employees.email, name: employees.name })
       .from(employees).where(eq(employees.active, true));
     const owners = staff.filter(person => isOwner(person.role));
-    const recipients = assignedTo === undefined ? new Set(owners.map(person => person.id)) : assignmentRecipients(staff, assignedTo);
+    const recipients = new Set(owners.map(person => person.id));
+    if (assignedTo !== undefined) for (const id of assignmentRecipients(staff, assignedTo)) recipients.add(id);
     if (includeOffice) for (const id of assignmentRecipients(staff)) recipients.add(id);
     // Subscriptions created before team alerts belonged exclusively to the owner.
-    const legacyOwner = assignedTo === undefined ? owners.length > 0 : owners.length === 1 && recipients.has(owners[0].id);
+    const legacyOwner = owners.length > 0;
     const missingOwners = new Set(owners.filter(person => recipients.has(person.id)).map(person => person.id));
     const registeredEndpoints = new Set<string>();
     // Prefer the account-bound subscription if a legacy copy still exists.
@@ -155,7 +167,16 @@ export function alertOwnerPhone(body: string, view: string) {
 }
 
 export async function alertJobAssignment(assignedTo: number | null | undefined, jobId: number) {
-  if (assignedTo) await notifyPhones("Job #" + jobId + " has been assigned. Open Jobs to see the route.", "jobs", assignedTo, false, jobId);
+  const message = "Job #" + jobId + (assignedTo ? " has been assigned. Open Jobs to see the route." : " is unassigned. Open Jobs to review it.");
+  await notifyPhones(message, "jobs", assignedTo ?? undefined, true, jobId);
+}
+
+/** Schedule a non-critical owner alert after a committed activity. */
+export function queueOwnerActivity(context: {waitUntil?: (task: Promise<void>) => void}, body: string, view: string) {
+  try {
+    if (typeof context.waitUntil !== "function") { console.warn("Owner activity notification could not be scheduled", {view}); return; }
+    context.waitUntil(Promise.resolve().then(() => alertOwnerPhone(body, view)).catch(() => console.warn("Owner activity notification failed", {view})));
+  } catch { console.warn("Owner activity notification could not be scheduled", {view}); }
 }
 
 export function alertOfficePhone(body: string, view: string) {

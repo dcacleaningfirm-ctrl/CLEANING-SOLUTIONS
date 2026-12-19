@@ -12,6 +12,10 @@ export default async () => {
 
   const result = await reconcileRecentCloverRefunds({ apiKey, environment }, 75);
   console.log("payment-refund-reconcile", result);
+  if (result.changed) {
+    const { alertOfficePhone } = await import("../../lib/owner-push.js");
+    await alertOfficePhone(result.changed + " Clover refund record(s) were reconciled. Review DCA Pro.", "dashboard");
+  }
 };
 
 export const config: Config = {
