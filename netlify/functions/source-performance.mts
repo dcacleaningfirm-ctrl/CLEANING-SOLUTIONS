@@ -32,6 +32,7 @@ export default async (req: Request, _context: Context) => {
 
   const since = new Date(Date.now() - PERIOD_DAYS * 86400000);
   const sourceKey = sql<string>`case
+    when ${leads.source} = 'erik_marketing' then 'Erik Marketing'
     when ${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads' then 'Facebook / Instagram Lead Ads'
     when ${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms' then 'Customer text reply'
     when ${leads.source} = 'chatgpt'
