@@ -1,4 +1,5 @@
-import { alertJobAssignment, queueOfficeRecordedPaymentAlert } from "../../lib/owner-push.js";
+import { alertJobAssignment, queueOfficeRecordedPaymentAlert, queueOwnerActivity } from "../../lib/owner-push.js";
+import { ownerMutationActivity } from "../../lib/owner-activity.js";
 import { createInvoicePaymentLink } from "../../lib/invoice-payment.js";
 import { allowsCustomerJobNotification } from "../../lib/customer-notification-policy.js";
 import { checkServiceAddressText } from "../../lib/service-area-check.js";
@@ -957,7 +958,7 @@ function json(data: unknown, init: ResponseInit = {}): Response {
   });
 }
 
-export default async (req: Request, context: Context) => {
+const handleManagerRequest = async (req: Request, context: Context) => {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/manager\/?/, "");
   const method = req.method.toUpperCase();
@@ -1030,6 +1031,7 @@ export default async (req: Request, context: Context) => {
     // Applied as a SQL filter rather than by trimming the response, so somebody
     // else's jobs are never read out of the database in the first place.
     const ownJobsOnly = !allows("dashboard");
+    const fieldPaymentOnly = ownJobsOnly && allows("job_payment_links");
 
     if (path === "session" && method === "GET") {
       return json({
@@ -1078,7 +1080,7 @@ export default async (req: Request, context: Context) => {
       return handleCommercial(req, path.replace(/^commercial\/?/, ""), { id: account.id, name: account.name, role: account.role });
     }
     if (/^jobs\/\d+\/invoice(?:\/|$)/.test(path)) {
-      const fieldLink = allows("job_payment_links") && method === "POST" && /^jobs\/\d+\/invoice\/payment-link$/.test(path);
+      const fieldLink = fieldPaymentOnly && method === "POST" && /^jobs\/\d+\/invoice\/payment-link$/.test(path);
       if (!allows("customers") && !fieldLink) return denied("customer invoices");
       return handleJobInvoice(req, path, { id: account.id, name: account.name, assignedJobsOnly: fieldLink });
     }
@@ -1453,7 +1455,7 @@ export default async (req: Request, context: Context) => {
 
     const locateMatch = path.match(/^jobs\/(\d+)\/locate$/);
     if (locateMatch && method === "POST") {
-      if (allows("job_payment_links") || !allows("jobs")) return denied("updating a service address");
+      if (fieldPaymentOnly || !allows("jobs")) return denied("updating a service address");
       const id = Number(locateMatch[1]);
       const [existing] = await db.select().from(jobs).where(eq(jobs.id, id));
       if (!existing) return json({ error: "Job not found" }, { status: 404 });
@@ -1746,7 +1748,7 @@ export default async (req: Request, context: Context) => {
     // read it back — or copy it into its own phone when no provider is set up.
     const confirmationMatch = path.match(/^jobs\/(\d+)\/confirmation$/);
     if (confirmationMatch && (method === "GET" || method === "POST")) {
-      if (allows("job_payment_links") || !allows("jobs")) return denied("jobs");
+      if (fieldPaymentOnly || !allows("jobs")) return denied("jobs");
       const jobId = Number(confirmationMatch[1]);
       const detail = await loadJob(jobId);
       if (!detail) return json({ error: "Job not found" }, { status: 404 });
@@ -3241,7 +3243,7 @@ export default async (req: Request, context: Context) => {
       if (ownJobsOnly && job.job.assignedTo !== account.id) {
         return denied("a job assigned to somebody else");
       }
-      if (allows("job_payment_links")) {
+      if (fieldPaymentOnly) {
         return json({ ...job, payments: [], notifications: [], events: [], items: [] });
       }
       return json(job);
@@ -3249,7 +3251,7 @@ export default async (req: Request, context: Context) => {
 
     // --- Update a job (status / assignment / notes) ---------------------
     if (jobMatch && method === "PATCH") {
-      if (allows("job_payment_links")) return denied("updating jobs");
+      if (fieldPaymentOnly) return denied("updating jobs");
       if (!allows("jobs")) return denied("the job board");
       const id = Number(jobMatch[1]);
       const body = (await req.json().catch(() => ({}))) as {
@@ -3423,6 +3425,10 @@ export default async (req: Request, context: Context) => {
         });
       }
 
+      if (Object.keys(updates).some(key => key !== "assignedTo")) {
+        const status = typeof updates.status === "string" ? " · " + updates.status.replace(/_/g," ") : "";
+        queueOwnerActivity(context, "Job #" + id + " updated" + status + ". Open Jobs for details.", "jobs");
+      }
       const job = await loadJob(id);
       return json(job);
     }
@@ -3514,7 +3520,7 @@ export default async (req: Request, context: Context) => {
     // --- Add a note to a job --------------------------------------------
     const noteMatch = path.match(/^jobs\/(\d+)\/notes$/);
     if (noteMatch && method === "POST") {
-      if (allows("job_payment_links")) return denied("updating job notes");
+      if (fieldPaymentOnly) return denied("updating job notes");
       if (!allows("jobs")) return denied("jobs");
       const id = Number(noteMatch[1]);
       const body = (await req.json().catch(() => ({}))) as { message?: string };
@@ -3925,6 +3931,7 @@ export default async (req: Request, context: Context) => {
           .where(eq(customers.id, existing.customerId));
       }
 
+      queueOwnerActivity(context, "Lead #" + id + " updated. Open Leads for details.", "leads");
       console.log(`lead ${id} updated by employee ${account.id}`);
       return json(await loadLead(id));
     }
@@ -4120,6 +4127,19 @@ export default async (req: Request, context: Context) => {
     console.error("manager-api error", err);
     return json({ error: "Server error" }, { status: 500 });
   }
+};
+
+
+// Notify the owner about successful non-payment office/field actions. Dedicated
+// lead intake, assignments, job status changes and payment paths notify on
+// their own; do not duplicate those. Do not alert on reads or PDF previews.
+export default async (req: Request, context: Context) => {
+  const response = await handleManagerRequest(req, context);
+  if (response.ok && (response.headers.get("content-type") || "").includes("application/json")) {
+    const activity = ownerMutationActivity(req.method, new URL(req.url).pathname.replace(/^\/api\/manager\/?/, ""));
+    if (activity) queueOwnerActivity(context, activity.body, activity.view);
+  }
+  return response;
 };
 
 // One request with everything the console shows around it: the account it was

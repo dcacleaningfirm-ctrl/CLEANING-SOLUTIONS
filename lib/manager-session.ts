@@ -232,7 +232,8 @@ export const OWNER_PERMISSIONS: Permission[] = Array.from(
     ...MANAGEMENT_SPECIALIST_PERMISSIONS,
     ...ADMIN_PERMISSIONS,
     ...TECHNICIAN_PERMISSIONS,
-    ...OWNER_ONLY_PERMISSIONS
+    ...OWNER_ONLY_PERMISSIONS,
+    "job_payment_links"
   ])
 );
 

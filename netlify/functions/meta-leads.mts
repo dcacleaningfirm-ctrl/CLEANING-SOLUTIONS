@@ -100,8 +100,8 @@ async function importLead(leadgenId: string, formId: string | null, adId: string
   } catch {
     console.error("Meta lead saved; office alert or alert logging failed", { leadId: created.id });
   }
-  const { alertOwnerPhone } = await import("../../lib/owner-push.js").catch(() => ({ alertOwnerPhone: async () => console.warn("Phone alert module unavailable") }));
-  await alertOwnerPhone("A new Facebook lead form is ready for follow-up.", "leads");
+  const { alertOfficePhone } = await import("../../lib/owner-push.js").catch(() => ({ alertOfficePhone: async () => console.warn("Phone alert module unavailable") }));
+  await alertOfficePhone("A new Facebook lead form is ready for follow-up.", "leads");
   return created.id;
 }
 

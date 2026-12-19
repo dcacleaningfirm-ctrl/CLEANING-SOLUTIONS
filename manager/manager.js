@@ -427,7 +427,7 @@
     if (person.email) {
       buttons.push('<a class="btn btn-ghost btn-sm" href="mailto:' + esc(person.email) + '">Email</a>');
     }
-    if (person.id && !hasPerm("job_payment_links")) {
+    if (person.id && !(hasPerm("job_payment_links") && !hasPerm("dashboard"))) {
       buttons.push(
         '<button type="button" class="btn btn-ghost btn-sm" data-edit-customer="' + person.id + '"' +
         (jobId ? ' data-from-job="' + jobId + '"' : "") + ">Edit customer</button>"
@@ -7074,14 +7074,14 @@
         '<a class="btn btn-primary btn-sm" href="' + esc(url) + '" target="_blank" rel="noopener">Directions</a>'
       );
     }
-    if (!hasPerm("job_payment_links") && !mapped && (stop.address || stop.formattedAddress)) {
+    if (!(hasPerm("job_payment_links") && !hasPerm("dashboard")) && !mapped && (stop.address || stop.formattedAddress)) {
       buttons.push(
         '<button type="button" class="btn btn-ghost btn-sm" data-locate-job="' + j.id + '">Put this stop on the map</button>'
       );
     }
     // Correcting where this one visit happens, without touching the account's
     // own address — a tenant, a second property, a unit number that was missed.
-    if (!hasPerm("job_payment_links")) buttons.push(
+    if (!(hasPerm("job_payment_links") && !hasPerm("dashboard"))) buttons.push(
       '<button type="button" class="btn btn-ghost btn-sm" data-edit-address="' + j.id + '">Change address</button>'
     );
     var note = "";
@@ -7214,7 +7214,7 @@
       api("jobs/" + j.id + "/notes", { method: "POST", body: { message: msg } }).then(renderDrawer);
     });
 
-    if (hasPerm("job_payment_links")) {
+    if ((hasPerm("job_payment_links") && !hasPerm("dashboard"))) {
       ["d-status", "d-assign", "d-date", "d-time", "d-duration", "d-reschedule", "d-note-input"].forEach(function (id) {
         var control = document.getElementById(id);
         if (control) control.disabled = true;
@@ -7561,7 +7561,7 @@
   // balance, the dashboard and the customer's receipt all agree.
   function paymentsSection(data) {
     var j = data.job;
-    if (hasPerm("job_payment_links")) {
+    if ((hasPerm("job_payment_links") && !hasPerm("dashboard"))) {
       return '<h3 class="section-title">Payment link</h3>' +
         (j.status === "cancelled" || data.balanceCents <= 0
           ? '<p>No payment link available for this job.</p>'
@@ -7606,6 +7606,10 @@
           '<button type="button" class="btn btn-ghost btn-sm" id="d-collect">Collect other payment</button>') +
       '<button type="button" class="btn btn-ghost btn-sm" id="d-confirm">Send confirmation</button>' +
       "</div>" +
+      (hasPerm("job_payment_links") && j.status !== "cancelled" && balance > 0
+        ? '<div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" id="d-share-payment-link">Create payment link</button></div>' +
+          '<label class="field" id="d-payment-link-field" hidden><span>Copy the secure link to share with this customer</span><input type="url" id="d-payment-link-url" readonly></label>'
+        : "") +
       messages +
       (open ? payPanel(data) : "")
     );

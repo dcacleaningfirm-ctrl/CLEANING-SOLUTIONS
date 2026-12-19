@@ -12,7 +12,7 @@ import {
 
 const STORE = "voice-calls";
 
-export default async (req: Request, _context: Context) => {
+export default async (req: Request, context: Context) => {
   if (req.method !== "POST") return twiml("<Hangup/>", 405);
   const body = await req.text();
   const params = new URLSearchParams(body);
@@ -38,6 +38,14 @@ export default async (req: Request, _context: Context) => {
   try {
     const state = newVoiceCall(callSid, caller);
     await getStore({ name: STORE, consistency: "strong" }).setJSON(callSid, state);
+    // Never hold up or interrupt the greeting for a notification.
+    if (typeof context.waitUntil === "function") context.waitUntil(Promise.resolve().then(async () => {
+      const claim = await getStore({name:"voice-incoming-alerts",consistency:"strong"}).setJSON(callSid,true,{onlyIfNew:true});
+      if (claim.modified) {
+        const {alertOfficePhone} = await import("../../lib/owner-push.js");
+        await alertOfficePhone("An incoming DCA business call is being processed.", "leads");
+      }
+    }).catch(() => console.warn("Incoming call push unavailable")));
     const firstQuestion = nextVoiceQuestion(state) || "How may I help you today?";
     return twiml(
       `${say(

@@ -339,7 +339,9 @@ test("payment link requests and routes enforce the field technician assignment o
   const invoices = readFileSync(new URL("../lib/job-invoice-routes.ts", import.meta.url), "utf8");
   assert.match(api, /assignedJobsOnly: fieldLink/);
   assert.match(api, /ownJobsOnly \? eq\(jobs\.assignedTo, account\.id\) : undefined/);
-  assert.match(api, /allows\("job_payment_links"\)\) return denied\("updating jobs"\)/);
+  assert.match(api, /fieldPaymentOnly\) return denied\("updating jobs"\)/);
+  assert.ok(can(ROLE_OWNER, "job_payment_links"));
+  assert.match(api, /const fieldPaymentOnly = ownJobsOnly && allows\("job_payment_links"\)/);
   assert.match(invoices, /actor\.assignedJobsOnly \? eq\(jobs\.assignedTo, actor\.id\) : undefined/);
   assert.match(invoices, /method !== "POST" \|\| suffix !== "payment-link"/);
 });
