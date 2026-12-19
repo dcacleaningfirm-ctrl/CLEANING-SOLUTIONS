@@ -1,4 +1,4 @@
-import { alertJobAssignment } from "../../lib/owner-push.js";
+import { alertJobAssignment, queueOfficeRecordedPaymentAlert } from "../../lib/owner-push.js";
 import { createInvoicePaymentLink } from "../../lib/invoice-payment.js";
 import { allowsCustomerJobNotification } from "../../lib/customer-notification-policy.js";
 import { checkServiceAddressText } from "../../lib/service-area-check.js";
@@ -1298,6 +1298,7 @@ export default async (req: Request, context: Context) => {
         message: `${account.name} collected a custom charge`
       });
 
+      queueOfficeRecordedPaymentAlert(context, jobId, chargeData.id);
       return json({ ok: true, chargeId: chargeData.id });
     }
 
@@ -1735,6 +1736,7 @@ export default async (req: Request, context: Context) => {
       }
 
       console.log(`payment of ${amountCents} recorded on job ${jobId} by employee ${account.id}`);
+      queueOfficeRecordedPaymentAlert(context, jobId, provider === "clover" ? providerRef : null);
       const updated = await loadJob(jobId);
       return json({ ...updated, receipt }, { status: 201 });
     }
