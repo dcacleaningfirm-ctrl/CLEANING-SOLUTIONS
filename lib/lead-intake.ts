@@ -50,6 +50,7 @@ export const LEAD_SOURCES = [
   { value: "chatgpt", label: "ChatGPT" },
   { value: "meta_lead_ads", label: "Facebook / Instagram Lead Ads" },
   { value: "explee", label: "Explee" },
+  { value: "erik_marketing", label: "Erik Marketing" },
   { value: "customer_sms", label: "Customer text reply" },
   { value: "manual", label: "Manual / in-house" },
   { value: "other", label: "Other advertising" }
