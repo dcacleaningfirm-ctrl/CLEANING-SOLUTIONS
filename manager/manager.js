@@ -1310,13 +1310,24 @@
       document.getElementById("lf-zone").value = state.leadFilters.zone;
       document.getElementById("lf-attention").value = state.leadFilters.attention;
       list.innerHTML =
-        leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
+        officePilotHtml(d.pilotResults) + leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
       if (d.openFailures) renderIntakeFailures();
     }).catch(function (error) {
       if (request !== latestLeadListRequest || !list.isConnected) return;
       list.innerHTML = '<p class="empty">Could not load the inbox: ' + esc(error.message || "Please try again.") +
         '</p><button class="btn btn-ghost btn-sm" type="button" data-lead-page="' + requestedPage + '">Retry</button>';
     });
+  }
+
+  function officePilotHtml(pilot) {
+    if (!pilot) return "";
+    var rows = pilot.rows.map(function (row) {
+      return "<li>" + (row.outcome === "answered" ? "Answered" : "Missed") +
+        " · " + esc(new Date(row.recordedAt).toLocaleString("en-US", {timeZone:"America/New_York"})) + " ET</li>";
+    }).join("");
+    return '<section class="card"><h2>Office iPhone pilot only</h2>' +
+      '<p>Test calls on the separate Twilio number. Live Google Voice calls are not included.</p>' +
+      (pilot.unavailable ? '<p>Pilot results unavailable.</p>' : rows ? '<ul>' + rows + '</ul>' : '<p>No pilot calls yet.</p>') + '</section>';
   }
 
   function leadPagination(data) {

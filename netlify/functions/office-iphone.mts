@@ -27,7 +27,10 @@ export default async (req: Request) => {
     if (!validTwilioSignature(publicWebhookUrl(req, "/api/office-iphone"), params, req.headers.get("x-twilio-signature") || "", secret)) return twiml("<Hangup/>",403);
     if (!line || params.get("AccountSid") !== process.env.TWILIO_ACCOUNT_SID || params.get("To") !== line.number || params.get("Direction") !== "inbound") return twiml("<Hangup/>",403);
     if (!(await active()) || await store().get(line.identity) !== "available") return unavailable();
-    return twiml(`<Dial timeout="25" answerOnBridge="true"><Client>${line.identity}</Client></Dial><Hangup/>`);
+    const status = process.env.DCA_OFFICE_IPHONE_LOG_OUTCOMES === "1"
+      ? ' statusCallback="/api/office-iphone-status" statusCallbackMethod="POST" statusCallbackEvent="completed"'
+      : "";
+    return twiml(`<Dial timeout="25" answerOnBridge="true"><Client${status}>${line.identity}</Client></Dial><Hangup/>`);
   }
   const session = await readSessionCookie(req);
   if (!session) return reply({error:"Sign in to DCA Pro."},401);
