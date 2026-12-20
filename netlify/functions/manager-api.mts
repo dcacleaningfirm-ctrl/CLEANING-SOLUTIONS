@@ -1,3 +1,5 @@
+import { getDeployStore } from "@netlify/blobs";
+import { readOfficePilotResults } from "../../lib/office-iphone-pilot-results.js";
 import { alertJobAssignment, queueOfficeRecordedPaymentAlert, queueOwnerActivity } from "../../lib/owner-push.js";
 import { ownerMutationActivity } from "../../lib/owner-activity.js";
 import { createInvoicePaymentLink } from "../../lib/invoice-payment.js";
@@ -3761,10 +3763,16 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         .from(intakeFailures)
         .where(eq(intakeFailures.status, "open"));
 
+      const pilotResults = source === "phone" && account.role === "owner" &&
+        process.env.DCA_OFFICE_IPHONE_LOG_OUTCOMES === "1"
+        ? await readOfficePilotResults(true, () => getDeployStore({name:"office-iphone-outcomes",consistency:"strong"}))
+          .then((rows) => ({rows, unavailable:false}), () => ({rows:[], unavailable:true}))
+        : null;
       const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
       return json({
         page,
         pageSize,
+        ...(pilotResults ? {pilotResults} : {}),
         matchingTotal: statusFilter ? byStatus[status] || 0 : total,
         leads: rows.map((row) => ({
           ...row,
