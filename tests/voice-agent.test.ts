@@ -178,3 +178,15 @@ test("an unsupported room count does not silently substitute a different offer",
   state = applyVoicePatch(state, { carpetAreas: 6 });
   assert.equal(quoteForVoiceState(state), null);
 });
+
+test("ordinary three-room steam-only scope does not select the five-room promotion", () => {
+  const state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet", carpetAreas: 3 }, new Date(), "Three rooms, steam only, no dryer vent");
+  assert.equal(state.promotionCode, "CARPET119");
+  assert.equal(quoteForVoiceState(state)?.totalCents, 14400);
+});
+
+test("a dryer-vent request without five-room offer evidence cannot get a steam-only quote", () => {
+  let state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet" }, new Date(), "Carpet cleaning and dryer vent");
+  state = applyVoicePatch(state, { carpetAreas: 3 });
+  assert.equal(quoteForVoiceState(state), null);
+});
