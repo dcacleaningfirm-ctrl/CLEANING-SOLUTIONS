@@ -160,3 +160,49 @@ test("the configured public webhook path wins over a rewritten Netlify URL", () 
     else process.env.VOICE_PUBLIC_BASE_URL = previous;
   }
 });
+
+test("explicit five-room dryer bundle survives later room counts and keeps its published deposit", () => {
+  let state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet" }, new Date(), "five rooms plus dryer vent");
+  state = applyVoicePatch(state, { carpetAreas: 5, promotionCode: "FIVESTEAM" });
+  assert.equal(state.promotionCode, "FIVEDRY229");
+  assert.equal(quoteForVoiceState(state)?.totalCents, 22900);
+  assert.equal(quoteForVoiceState(state)?.depositCents, 4580);
+  state = applyVoicePatch(state, { confirmed: true }, new Date(), "Actually, steam only");
+  assert.equal(state.confirmed, false);
+  assert.equal(state.promotionCode, "FIVESTEAM");
+  assert.equal(quoteForVoiceState(state)?.depositCents, 3680);
+});
+
+test("an unsupported room count does not silently substitute a different offer", () => {
+  let state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet" }, new Date(), "five rooms with dryer vent");
+  state = applyVoicePatch(state, { carpetAreas: 6 });
+  assert.equal(quoteForVoiceState(state), null);
+});
+
+test("ordinary three-room steam-only scope does not select the five-room promotion", () => {
+  const state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet", carpetAreas: 3 }, new Date(), "Three rooms, steam only, no dryer vent");
+  assert.equal(state.promotionCode, "CARPET119");
+  assert.equal(quoteForVoiceState(state)?.totalCents, 14400);
+});
+
+test("a dryer-vent request without five-room offer evidence cannot get a steam-only quote", () => {
+  let state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet" }, new Date(), "Carpet cleaning and dryer vent");
+  state = applyVoicePatch(state, { carpetAreas: 3 });
+  assert.equal(quoteForVoiceState(state), null);
+});
+
+test("skip the dryer vent switches a selected five-room bundle to steam and requires reconfirmation", () => {
+  const state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet", carpetAreas: 5 }, new Date(), "five rooms plus dryer vent");
+  assert.equal(state.promotionCode, "FIVEDRY229");
+  const corrected = applyVoicePatch(state, { confirmed: true }, new Date(), "skip the dryer vent");
+  assert.equal(corrected.promotionCode, "FIVESTEAM");
+  assert.equal(corrected.confirmed, false);
+  assert.equal(quoteForVoiceState(corrected)?.totalCents, 18400);
+});
+
+test("removing an explicitly coded dryer bundle returns smaller jobs to their normal offer", () => {
+  const state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet", carpetAreas: 3 }, new Date(), "FIVEDRY229");
+  const corrected = applyVoicePatch(state, { confirmed: true }, new Date(), "not the dryer vent");
+  assert.equal(corrected.promotionCode, "CARPET119");
+  assert.equal(corrected.confirmed, false);
+});

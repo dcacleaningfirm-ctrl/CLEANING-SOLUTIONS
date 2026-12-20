@@ -192,7 +192,7 @@ export default async (req: Request, _context: Context) => {
   // A yes to any earlier question must not accidentally confirm the whole job.
   const wasFinalConfirmation = currentQuestion.startsWith("I have ");
   if (!wasFinalConfirmation) patch.confirmed = false;
-  state = applyVoicePatch(state, patch);
+  state = applyVoicePatch(state, patch, new Date(), utterance);
 
   if (state.turn >= 12) {
     return finish(

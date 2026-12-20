@@ -19,6 +19,8 @@ export interface VoiceCallState {
   customerName: string | null;
   service: VoiceService | null;
   promotionCode: string | null;
+  requestedFiveRoomOffer?: "FIVESTEAM" | "FIVEDRY229" | null;
+  unverifiedDryerBundle?: boolean;
   carpetAreas: number | null;
   petTreatment: boolean | null;
   zip: string | null;
@@ -206,7 +208,19 @@ function validDate(value: unknown): string | null {
   return Number.isNaN(at.getTime()) ? null : raw;
 }
 
-export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, now = new Date()): VoiceCallState {
+// Only preserve an offer evidenced by the actual transcript, not a model guess.
+function spokenFiveRoomOffer(value: string, service: VoiceService | null, areas: number | null) {
+  const words = value.toLowerCase();
+  const hasBundle = /\bfivedry229\b|\b(?:with|plus|and|including)\s+(?:(?:the|one|a)\s+)?dryer[\s-]+vent\b/.test(words);
+  const steamOnly = /\bfivesteam\b|\bsteam(?: cleaning)? only\b|\b(?:without|no|skip|not)\s+(?:the\s+)?dryer[\s-]+vent\b/.test(words);
+  if (hasBundle === steamOnly || /\b(?:or|difference|compare|versus)\b/.test(words)) return null;
+  if (/\b(?:fivedry229|fivesteam)\b/.test(words) || (service === "carpet" && areas === 5) || /\b(?:five|5)[\s-]+(?:standard\s+)?(?:rooms?|areas?)\b/.test(words)) {
+    return hasBundle ? "FIVEDRY229" : "FIVESTEAM";
+  }
+  return null;
+}
+
+export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, now = new Date(), utterance = ""): VoiceCallState {
   const next = { ...state, turn: state.turn + 1, updatedAt: now.toISOString(), emptyTurns: 0 };
   const name = clean(patch.customerName, 120);
   if (name) next.customerName = name;
@@ -229,13 +243,32 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   }
   if (patch.confirmed === true) next.confirmed = true;
 
-  // A room count always wins over a model-selected carpet code. This keeps the
-  // caller on the published offer whose scope actually matches what they said.
-  if (next.service === "carpet" && next.carpetAreas) {
-    next.promotionCode = carpetPromotionFor(next.carpetAreas)?.code || null;
+  const requested = spokenFiveRoomOffer(utterance, state.service === "carpet" ? state.service : next.service, next.carpetAreas);
+  const lower = utterance.toLowerCase();
+  if (requested) next.unverifiedDryerBundle = false;
+  else if (next.service === "carpet" && /\bdryer[\s-]+vent\b/.test(lower)) {
+    next.unverifiedDryerBundle = !/\b(?:no|without|skip|not)\s+(?:the\s+)?dryer[\s-]+vent\b/.test(lower);
+    if (!next.unverifiedDryerBundle && next.requestedFiveRoomOffer === "FIVEDRY229") next.requestedFiveRoomOffer = null;
+  } else if (next.service !== "carpet") next.unverifiedDryerBundle = false;
+  if (requested) {
+    next.service = "carpet";
+    next.requestedFiveRoomOffer = requested;
+  } else if (next.service !== "carpet") {
+    next.requestedFiveRoomOffer = null;
+  }
+
+  if (next.service === "carpet") {
+    next.promotionCode = next.carpetAreas && !next.unverifiedDryerBundle
+      ? next.requestedFiveRoomOffer
+        ? next.carpetAreas <= 5 ? next.requestedFiveRoomOffer : null
+        : carpetPromotionFor(next.carpetAreas)?.code || null
+      : null;
   } else if (next.service && !next.promotionCode) {
     next.promotionCode = defaultPromotionFor(next.service)?.code || null;
   }
+  // A change to the service or quoted scope needs another spoken confirmation.
+  if (next.service !== state.service || next.promotionCode !== state.promotionCode ||
+      next.carpetAreas !== state.carpetAreas || next.petTreatment !== state.petTreatment) next.confirmed = false;
   return next;
 }
 
@@ -304,7 +337,7 @@ export function nextVoiceQuestion(state: VoiceCallState): string | null {
   if (state.service === "carpet" && !state.carpetAreas) {
     return "How many carpeted rooms or areas need cleaning? A large master bedroom counts as two areas.";
   }
-  if (state.service === "carpet" && state.carpetAreas && !carpetPromotionFor(state.carpetAreas)) {
+  if (state.service === "carpet" && state.carpetAreas && !state.promotionCode) {
     return null;
   }
   if ((state.service === "carpet" || state.service === "upholstery") && state.petTreatment === null) {
@@ -389,7 +422,7 @@ export function stateIsBookable(state: VoiceCallState): boolean {
 }
 
 export function modelExtractionInstructions(today: string): string {
-  return `You extract booking details from one caller utterance for DCA Cleaning Solutions. Today is ${today} in Atlanta, Georgia. Return only the required JSON. Never invent a field. Convert a clearly stated appointment date to YYYY-MM-DD. Map morning, afternoon, and late afternoon to the allowed values. Map carpet or rug cleaning to carpet, vent or HVAC cleaning to duct, couch or furniture cleaning to upholstery, and turnover or moving cleaning to move. Recognize published codes CARPET119, FIVESTEAM, CARPET199, CARPET350, DUCT299, VENTS199, UPHOLSTERY199, MOVE249, MOVE399, MOVE599, and COMBO498. Set wantsCommercial for every commercial-service call or commercial quote, including apartments, property management, facilities, office buildings, churches, hotels, restaurants, schools, warehouses, and retail stores. Set wantsHuman when the caller asks for a person, Shacole, a manager, a complaint, a refund, or an emergency; do not set wantsHuman solely because the request is commercial. Set wantsToEnd only when the caller clearly declines service or asks to end. Set confirmed true only when the caller clearly confirms the full summary. A plain yes can confirm only when the current question is the final booking confirmation.`;
+  return `You extract booking details from one caller utterance for DCA Cleaning Solutions. Today is ${today} in Atlanta, Georgia. Return only the required JSON. Never invent a field. Convert a clearly stated appointment date to YYYY-MM-DD. Map morning, afternoon, and late afternoon to the allowed values. Treat a five-room carpet plus dryer vent request as carpet. Map carpet or rug cleaning to carpet, vent or HVAC cleaning to duct, couch or furniture cleaning to upholstery, and turnover or moving cleaning to move. Recognize published codes CARPET119, FIVESTEAM, FIVEDRY229, CARPET199, CARPET350, DUCT299, VENTS199, UPHOLSTERY199, MOVE249, MOVE399, MOVE599, and COMBO498. Set wantsCommercial for every commercial-service call or commercial quote, including apartments, property management, facilities, office buildings, churches, hotels, restaurants, schools, warehouses, and retail stores. Set wantsHuman when the caller asks for a person, Shacole, a manager, a complaint, a refund, or an emergency; do not set wantsHuman solely because the request is commercial. Set wantsToEnd only when the caller clearly declines service or asks to end. Set confirmed true only when the caller clearly confirms the full summary. A plain yes can confirm only when the current question is the final booking confirmation.`;
 }
 
 export const voicePatchSchema = {
