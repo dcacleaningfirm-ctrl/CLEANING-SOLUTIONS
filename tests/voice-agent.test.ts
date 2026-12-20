@@ -160,3 +160,21 @@ test("the configured public webhook path wins over a rewritten Netlify URL", () 
     else process.env.VOICE_PUBLIC_BASE_URL = previous;
   }
 });
+
+test("explicit five-room dryer bundle survives later room counts and keeps its published deposit", () => {
+  let state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet" }, new Date(), "five rooms plus dryer vent");
+  state = applyVoicePatch(state, { carpetAreas: 5, promotionCode: "FIVESTEAM" });
+  assert.equal(state.promotionCode, "FIVEDRY229");
+  assert.equal(quoteForVoiceState(state)?.totalCents, 22900);
+  assert.equal(quoteForVoiceState(state)?.depositCents, 4580);
+  state = applyVoicePatch(state, { confirmed: true }, new Date(), "Actually, steam only");
+  assert.equal(state.confirmed, false);
+  assert.equal(state.promotionCode, "FIVESTEAM");
+  assert.equal(quoteForVoiceState(state)?.depositCents, 3680);
+});
+
+test("an unsupported room count does not silently substitute a different offer", () => {
+  let state = applyVoicePatch(newVoiceCall("test", ""), { service: "carpet" }, new Date(), "five rooms with dryer vent");
+  state = applyVoicePatch(state, { carpetAreas: 6 });
+  assert.equal(quoteForVoiceState(state), null);
+});
