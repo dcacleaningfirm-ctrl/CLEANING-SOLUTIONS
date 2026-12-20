@@ -64,11 +64,11 @@
 
       if (calls) {
         var latest = calls.latestRecoveredMissedCall;
-        var body = "Route: DCA office → James fallback → Call Now lead only if both transfers fail. Twilio signature validation: " +
+        var body = "Twilio route only: DCA office → James fallback → Call Now lead only if both transfers fail. Twilio signature validation: " +
           (calls.twilioSignatureValidationConfigured ? "configured" : "needs attention") + ".";
-        if (latest) body += " Latest recovered missed-call lead: #" + esc(latest.leadId) + ".";
-        body += " A physical call from a phone remains the final carrier-network test.";
-        card(host, calls.ready ? "Call routing configuration ready" : "Call routing needs attention", body, Boolean(calls.ready));
+        if (latest) body += " Latest recovered Twilio missed-call lead: #" + esc(latest.leadId) + ".";
+        body += " This check does not verify carrier delivery, Google Voice call logging, or marketing attribution.";
+        card(host, calls.ready ? "Twilio configured · live call tracking unverified" : "Twilio configuration needs attention", body, false);
       }
     });
   }
