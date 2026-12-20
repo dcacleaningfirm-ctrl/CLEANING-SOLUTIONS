@@ -212,7 +212,7 @@ function validDate(value: unknown): string | null {
 function spokenFiveRoomOffer(value: string, service: VoiceService | null, areas: number | null) {
   const words = value.toLowerCase();
   const hasBundle = /\bfivedry229\b|\b(?:with|plus|and|including)\s+(?:(?:the|one|a)\s+)?dryer[\s-]+vent\b/.test(words);
-  const steamOnly = /\bfivesteam\b|\bsteam(?: cleaning)? only\b|\b(?:without|no)\s+(?:the\s+)?dryer[\s-]+vent\b/.test(words);
+  const steamOnly = /\bfivesteam\b|\bsteam(?: cleaning)? only\b|\b(?:without|no|skip|not)\s+(?:the\s+)?dryer[\s-]+vent\b/.test(words);
   if (hasBundle === steamOnly || /\b(?:or|difference|compare|versus)\b/.test(words)) return null;
   if (/\b(?:fivedry229|fivesteam)\b/.test(words) || (service === "carpet" && areas === 5) || /\b(?:five|5)[\s-]+(?:standard\s+)?(?:rooms?|areas?)\b/.test(words)) {
     return hasBundle ? "FIVEDRY229" : "FIVESTEAM";
@@ -248,6 +248,7 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   if (requested) next.unverifiedDryerBundle = false;
   else if (next.service === "carpet" && /\bdryer[\s-]+vent\b/.test(lower)) {
     next.unverifiedDryerBundle = !/\b(?:no|without|skip|not)\s+(?:the\s+)?dryer[\s-]+vent\b/.test(lower);
+    if (!next.unverifiedDryerBundle && next.requestedFiveRoomOffer === "FIVEDRY229") next.requestedFiveRoomOffer = null;
   } else if (next.service !== "carpet") next.unverifiedDryerBundle = false;
   if (requested) {
     next.service = "carpet";
