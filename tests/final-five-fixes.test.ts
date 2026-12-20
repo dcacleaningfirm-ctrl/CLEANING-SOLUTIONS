@@ -35,7 +35,10 @@ assert.match(callHealth, /DCA office/);
 assert.match(callHealth, /James fallback/);
 assert.match(callHealth, /onlyIfBothTransfersFail: true/);
 assert.match(verifyUi, /Real paid website booking verified/);
-assert.match(verifyUi, /Call routing configuration ready/);
+assert.match(verifyUi, /Twilio configured · live call tracking unverified/);
+assert.match(verifyUi, /does not verify carrier delivery, Google Voice call logging, or marketing attribution/);
+assert.match(verifyUi, /body, false\)/);
+assert.doesNotMatch(verifyUi, /Call routing configuration ready/);
 
 assert.match(indexing, /index\.html/);
 assert.match(indexing, /googlebot/);
