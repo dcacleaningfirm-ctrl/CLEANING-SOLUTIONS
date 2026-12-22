@@ -45,7 +45,8 @@ export default async (req: Request, context: Context) => {
   const blocked = invoice.pending || invoice.job.status === "cancelled" || !configured || invoice.balanceCents < 100;
   const canPay = !paid && !blocked;
   const nonce = crypto.randomBytes(18).toString("base64");
-  const cfg = JSON.stringify({ publicKey: settings.publicKey, merchantId: settings.merchantId, expectedCents: invoice.balanceCents }).replace(/</g, "\\u003c");
+  const cfg = JSON.stringify({ publicKey: settings.publicKey, merchantId: settings.merchantId, expectedCents: invoice.balanceCents,
+    deposit, jobId: invoice.job.id, serviceType: invoice.job.serviceType }).replace(/</g, "\\u003c");
   const summary = `<div class="summary"><span>Invoice for job #${invoice.job.id}</span><strong>${esc(invoice.job.serviceType)}</strong><dl><dt>Invoice total</dt><dd>${money(invoice.job.priceCents)}</dd><dt>Payments received</dt><dd>${money(invoice.paidCents)}</dd><dt>${deposit ? "20% deposit due" : "Balance due"}</dt><dd><strong>${money(invoice.balanceCents)}</strong></dd></dl></div>`;
   const content = paid ? `<div class="success">✓</div><h1>${deposit ? "Deposit received" : "Invoice paid"}</h1>${summary}<p>Your payment is recorded in DCA Pro. Thank you for choosing DCA Cleaning Solutions.</p>`
     : blocked ? `<h1>${invoice.pending ? "Payment verification pending" : "Contact the office"}</h1>${summary}<p>${invoice.pending ? "A payment for this invoice is still being verified. Do not pay again." : "Online payment is unavailable for this invoice."} Call <a href="tel:4704853123">(470) 485-3123</a> and reference job #${invoice.job.id}.</p>`
@@ -58,7 +59,10 @@ export default async (req: Request, context: Context) => {
     button.disabled=false;button.textContent='Pay ${money(invoice.balanceCents)}';let submitting=false;
     document.getElementById('pay-form').addEventListener('submit',async function(e){e.preventDefault();if(submitting)return;submitting=true;button.disabled=true;error.hidden=true;button.textContent='Processing…';let sent=false;
     try{const card=await clover.createToken();if(!card||!card.token)throw Error('Check the card details and try again.');const clientKey=crypto.randomUUID().replace(/-/g,'_');sent=true;
-    const response=await fetch(location.pathname,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({cardToken:card.token,clientKey:clientKey,expectedCents:cfg.expectedCents})});const data=await response.json();if(!response.ok){showError(data.error||'Please contact the DCA office.',response.status!==400);submitting=response.status!==400;return;}location.reload();
+    const response=await fetch(location.pathname,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({cardToken:card.token,clientKey:clientKey,expectedCents:cfg.expectedCents})});const data=await response.json();if(!response.ok){showError(data.error||'Please contact the DCA office.',response.status!==400);submitting=response.status!==400;return;}
+    // Only a newly confirmed Clover deposit is handed to the shared receipt; this card page stays tag-free.
+    if(cfg.deposit&&data.ok&&!data.alreadyPaid&&data.chargeId&&data.amountCents>0){try{sessionStorage.setItem('dca-paid-receipt',JSON.stringify({charge:data.chargeId,cents:data.amountCents,job:cfg.jobId,service:cfg.serviceType}));const link=document.createElement('a');link.href='/deposit-receipt';link.rel='noreferrer';link.click();return;}catch(e){}}
+    location.reload();
     }catch(e){showError(sent?'Payment status could not be confirmed. Refresh to check the invoice before trying again, or call (470) 485-3123.':e.message, sent);submitting=sent;}});
     }catch(e){showError('The secure card form could not load. Refresh or call (470) 485-3123.',true);}
   </script>`;
