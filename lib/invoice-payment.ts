@@ -42,7 +42,9 @@ export async function loadInvoicePaymentLink(token: string) {
   return { job, paidCents, purpose, invoiceBalanceCents: invoiceBalance(job.priceCents, paidCents), balanceCents: paymentDue(job.priceCents, paidCents, purpose), pending: Boolean(pending), expiresAt: link.expiresAt };
 }
 
-export async function prepareInvoiceAttempt(input: { jobId: number; customerId: number; token: string; clientKey: string; expectedCents: number; purpose?: "invoice" | "deposit" }): Promise<Preparation> {
+export async function prepareInvoiceAttempt(input: { jobId: number; customerId: number; token: string; clientKey: string; expectedCents: number; purpose?: "invoice" | "deposit"; depositTargetCents?: number; requestedCents?: number; actorId?: number; }): Promise<Preparation> {
+  if (input.depositTargetCents !== undefined && (!Number.isSafeInteger(input.depositTargetCents) || input.depositTargetCents < 0)) return {kind:"changed",error:"Invalid deposit balance. Contact the DCA office."};
+  if (input.requestedCents !== undefined && (!Number.isSafeInteger(input.requestedCents) || input.requestedCents < 100)) return {kind:"changed",error:"Invalid amount. Refresh and review the balance."};
   const reference = "inv:" + crypto.createHash("sha256").update(input.token + ":" + input.clientKey).digest("hex");
   return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + input.jobId}))`);
@@ -54,41 +56,47 @@ export async function prepareInvoiceAttempt(input: { jobId: number; customerId: 
     const [pending] = await tx.select({ id: payments.id }).from(payments).where(and(eq(payments.jobId, job.id), eq(payments.provider, "clover_invoice"), inArray(payments.status, ["processing", "unknown"]))).limit(1);
     if (pending) return { kind: "blocked", error: "Another payment is being verified for this invoice. Do not pay again; contact the office." };
     const [paid] = await tx.select({ cents: sql<number>`cast(coalesce(sum(${payments.amountCents}),0) as int)` }).from(payments).where(and(eq(payments.jobId, job.id), eq(payments.status, "paid")));
-    const balance = paymentDue(job.priceCents, Number(paid?.cents || 0), input.purpose || "invoice");
+    const paidCents = Number(paid?.cents || 0);
+    const balance = input.requestedCents !== undefined ? Math.min(invoiceBalance(job.priceCents, paidCents), input.requestedCents) : input.depositTargetCents === undefined ? paymentDue(job.priceCents, paidCents, input.purpose || "invoice") : Math.min(invoiceBalance(job.priceCents, paidCents), Math.max(0, input.depositTargetCents - paidCents));
     if (!balance) return { kind: "paid" };
     if (balance !== input.expectedCents || balance < 100 || balance > 5000000)
       return { kind: "changed", error: "The invoice balance changed. Refresh this page to review the current amount before paying." };
     const key = crypto.randomUUID();
     const externalReference = ("D" + job.id + key.replace(/-/g, "")).slice(0, 12);
     const [created] = await tx.insert(payments).values({ jobId: job.id, customerId: job.customerId, amountCents: balance,
-      provider: "clover_invoice", providerRef: "attempt:" + key, status: "processing", method: "card", reference,
+      provider: "clover_invoice", providerRef: "attempt:" + key, status: "processing", method: "card", reference, receivedBy: input.actorId ?? null,
       note: "Invoice payment verification in progress. Clover reference " + externalReference }).returning({ id: payments.id });
     return { kind: "ready", attempt: { id: created.id, jobId: job.id, customerId: job.customerId, amountCents: balance, key, externalReference } };
   });
 }
 
-export async function recordInvoicePayment(attempt: InvoiceAttempt, chargeId: string) {
+export async function recordInvoicePayment(attempt: InvoiceAttempt, chargeId: string, options: { notify?: boolean; bookingDeposit?: boolean; onAlert?: (sent: boolean) => void } = {}) {
   const recorded = await db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + attempt.jobId}))`);
     const [existing] = await tx.select().from(payments).where(eq(payments.id, attempt.id)).limit(1);
-    if (existing?.status === "paid") return;
+    if (existing?.status === "paid") return false;
     if (!existing || existing.jobId !== attempt.jobId) throw Error("Payment reservation unavailable");
     const [duplicate] = await tx.select({ id: payments.id }).from(payments).where(eq(payments.providerRef, chargeId)).limit(1);
     if (duplicate && duplicate.id !== attempt.id) {
       await tx.update(payments).set({ status: "duplicate", note: "Charge already recorded in payment #" + duplicate.id }).where(eq(payments.id, attempt.id));
-      return;
+      return false;
     }
     await tx.update(payments).set({ status: "paid", provider: "clover", providerRef: chargeId,
       note: "Customer paid invoice balance through the secure Clover payment link. Reference " + attempt.externalReference }).where(eq(payments.id, attempt.id));
     await tx.insert(jobEvents).values({ jobId: attempt.jobId, kind: "payment", message: `Invoice payment of $${(attempt.amountCents/100).toFixed(2)} received through Clover. Charge ${chargeId}.` });
+    if(options.bookingDeposit) await tx.insert(jobEvents).values({jobId:attempt.jobId,kind:"status",message:"Deposit requirement satisfied — office appointment confirmation required"});
     return true;
   });
-  if (recorded) await alertOfficePayment({ ...attempt, chargeId }).catch(() => {
-    console.error("Office payment alert failed", { jobId: attempt.jobId });
-  });
+  if (recorded && options.notify !== false) {
+    const sent = await alertOfficePayment({ ...attempt, chargeId }).catch(() => {
+      console.error("Office payment alert failed", { jobId: attempt.jobId }); return false;
+    });
+    options.onAlert?.(sent);
+  }
+  return Boolean(recorded);
 }
-export async function recordInvoicePaymentFailure(attempt: InvoiceAttempt, uncertain: boolean) {
-  await db.update(payments).set({ status: uncertain ? "unknown" : "failed",
+export async function recordInvoicePaymentFailure(attempt: InvoiceAttempt, uncertain: boolean, chargeId?: string) {
+  await db.update(payments).set({ status: uncertain ? "unknown" : "failed", ...(uncertain && typeof chargeId === "string" && chargeId.length > 0 && chargeId.length <= 300 ? { providerRef: chargeId } : {}),
     note: uncertain ? "Invoice card payment outcome needs Clover verification. Do not collect again. Reference " + attempt.externalReference : "Invoice card payment declined; no paid balance recorded. Reference " + attempt.externalReference })
     .where(and(eq(payments.id, attempt.id), eq(payments.provider, "clover_invoice"), inArray(payments.status, ["processing", "unknown"])));
 }

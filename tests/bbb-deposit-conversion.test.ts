@@ -6,18 +6,18 @@ import { registerHooks } from "node:module";
 
 // Runs the real payment handlers and receipt with Clover, the database and
 // office alerts replaced in memory. Nothing here can charge or message anyone.
-const state = (globalThis as any).__bbb = { collected: 0, inserts: [] as any[], failures: [] as any[] };
+const state = (globalThis as any).__bbb = { collected: 0, pending: false, inserts: [] as any[], failures: [] as any[] };
 const stubs: Record<string, string> = {
   "/db/index.ts": `const s=globalThis.__bbb;const q=r=>({from(){return this},innerJoin(){return this},where(){return this},limit(){return this},then(a,b){return Promise.resolve(r).then(a,b)}});
-    export const db={select(f){return q("value" in f?[{value:s.collected}]:"jobId" in f?[{jobId:41,customerId:7,serviceType:"Carpet </script> special",source:"website"}]:[])},
+    export const db={select(f){return q("value" in f?[{value:s.collected}]:"jobId" in f?[{jobId:41,customerId:7,serviceType:"Carpet </script> special",source:"website",priceCents:19900,status:"scheduled"}]:"id" in f && s.pending?[{id:1}]:[])},
     insert(){return {values:async v=>{s.inserts.push(v);if(v.amountCents)s.collected+=v.amountCents}}}};`,
   "/lib/voice-payment.ts": `export const getVoicePaymentLink=async()=>({jobId:41,customerId:7,amountCents:3980});export const markVoicePaymentUsed=async()=>{};`,
   "/lib/office-payment-alert.ts": `export const alertOfficePayment=async()=>false;`,
   "/lib/invoice-payment.ts": `const s=globalThis.__bbb;
     export const invoiceCloverSettings=()=>({privateKey:"test",publicKey:"test",merchantId:"test",apiUrl:"https://clover.invalid",sdkUrl:"https://clover.invalid/sdk.js"});
-    export const loadInvoicePaymentLink=async t=>({purpose:t,job:{id:41,customerId:7,status:"scheduled",priceCents:19900,serviceType:"Carpet </script> special"},paidCents:s.collected,balanceCents:s.collected?0:3980,pending:false});
-    export const prepareInvoiceAttempt=async()=>s.collected?{kind:"paid",chargeId:"CH_OLD"}:{kind:"ready",attempt:{id:1,jobId:41,customerId:7,amountCents:3980,key:"k",externalReference:"D41"}};
-    export const recordInvoicePayment=async a=>{s.collected+=a.amountCents};export const recordInvoicePaymentFailure=async(a,u)=>{s.failures.push(u)};`
+    export const loadInvoicePaymentLink=async t=>({purpose:t,job:{id:41,customerId:7,status:"scheduled",priceCents:19900,serviceType:"Carpet </script> special"},paidCents:s.collected,balanceCents:s.collected?0:3980,pending:s.pending});
+    export const prepareInvoiceAttempt=async()=>s.pending?{kind:"blocked",error:"Pending"}:s.collected?{kind:"paid"}:(s.pending=true,{kind:"ready",attempt:{id:1,jobId:41,customerId:7,amountCents:3980,key:"k",externalReference:"D41"}});
+    export const recordInvoicePayment=async a=>{s.collected+=a.amountCents;s.pending=false};export const recordInvoicePaymentFailure=async(a,u)=>{s.failures.push(u);s.pending=u};`
 };
 registerHooks({
   resolve(specifier, context, next) {
@@ -39,9 +39,9 @@ async function withClover<T>(status: number, charge: unknown, run: () => Promise
   globalThis.fetch = (async () => Response.json(charge, { status })) as typeof fetch;
   try { return await run(); } finally { globalThis.fetch = original; }
 }
-const reset = () => { state.collected = 0; state.inserts = []; state.failures = []; };
+const reset = () => { state.collected = 0; state.pending=false; state.inserts = []; state.failures = []; };
 const voicePay = (status: number, charge: unknown) => withClover(status, charge, async () => (await voice(
-  new Request(origin + "/pay/voice/t", { method: "POST", body: JSON.stringify({ cardToken: "clv_test", idempotencyKey: "a".repeat(20) }) }),
+  new Request(origin + "/pay/voice/t", { method: "POST", headers:{origin}, body: JSON.stringify({ cardToken: "clv_testtoken", idempotencyKey: "a".repeat(20), expectedCents:3980 }) }),
   { params: { token: "t" }, ip: "127.0.0.1" } as any)).json() as Promise<any>);
 
 function browser() {
@@ -81,10 +81,12 @@ test("website deposit is reportable only when Clover confirms the exact paid, ca
   assert.deepEqual([paid.depositConfirmed, paid.chargeId, paid.amountCents], [true, "CH_NEW", 3980]);
   const repeat = await voicePay(200, { ...good, id: "CH_SECOND" });
   assert.equal(repeat.chargeId, undefined);
-  assert.equal(repeat.depositConfirmed, undefined);
+  assert.equal(repeat.depositConfirmed, false);
   for (const bad of [{ status: "pending" }, { status: "failed" }, { paid: false }, { captured: false }, { amount: 100 }, { currency: "cad" }]) {
     reset();
     assert.equal((await voicePay(200, { ...good, ...bad })).depositConfirmed, false, JSON.stringify(bad));
+    assert.equal(state.collected,0); assert.equal(state.pending,true);
+    assert.equal((await voicePay(200,good)).depositConfirmed,false);assert.equal(state.collected,0);
   }
   reset();
   assert.ok((await voicePay(402, { message: "Declined" })).error);
@@ -92,6 +94,7 @@ test("website deposit is reportable only when Clover confirms the exact paid, ca
   reset();
   const html = await (await voice(new Request(origin + "/pay/voice/t"), { params: { token: "t" } } as any)).text();
   assert.match(html, /if\(data\.depositConfirmed && data\.chargeId && data\.amountCents>0\)/);
+  assert.ok(html.indexOf("if(!data.depositConfirmed") < html.indexOf("gtag('event','purchase'"));
   assert.doesNotMatch(html, /googletagmanager|GTM-|dca_deposit_paid/);
 });
 

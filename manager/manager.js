@@ -1492,7 +1492,7 @@
     ];
     openModal(
       callMode === true ? "Log a call" : "Log a request",
-      '<label class="field"><span>Where did it come from?</span><select id="nl-source">' +
+      '<label class="field"><span>Marketing source (only when confirmed)</span><select id="nl-source">' +
         sources
           .map(function (s) {
             return (
@@ -1503,7 +1503,7 @@
           .join("") +
         "</select></label>" +
         '<div class="booking-fields">' +
-        '<label class="field"><span>Customer name</span><input id="nl-name" maxlength="120" required /></label>' +
+        '<label class="field"><span>Customer name (if known)</span><input id="nl-name" maxlength="120" /></label>' +
         '<label class="field"><span>Phone</span><input id="nl-phone" type="tel" maxlength="30" placeholder="(404) 555-0134" /></label>' +
         '<label class="field"><span>Email</span><input id="nl-email" type="email" maxlength="160" /></label>' +
         '<label class="field"><span>Service address</span><input id="nl-address" maxlength="200" /></label>' +
@@ -1522,6 +1522,7 @@
       function () {
         var body = {
           source: val("nl-source"),
+          callMode: callMode === true,
           customerName: val("nl-name"),
           phone: val("nl-phone"),
           email: val("nl-email"),
@@ -1536,7 +1537,7 @@
           requestedTime: val("nl-time"),
           notes: val("nl-notes")
         };
-        if (!body.customerName) throw new Error("Enter the customer's name");
+        if (!body.customerName && !((body.callMode || body.source === "phone") && body.phone)) throw new Error("Enter the customer's name or callback number for a call");
         if (!body.phone && !body.email) {
           throw new Error("Enter a phone number or an email so somebody can call them back");
         }

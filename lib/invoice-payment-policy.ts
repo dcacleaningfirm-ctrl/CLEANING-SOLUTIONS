@@ -18,8 +18,8 @@ export function confirmedInvoiceCharge(result: ChargeResult, amountCents: number
 export async function collectInvoiceBalance(deps: {
   prepare: () => Promise<Preparation>;
   charge: (attempt: InvoiceAttempt) => Promise<ChargeResult>;
-  recordPaid: (attempt: InvoiceAttempt, chargeId: string) => Promise<void>;
-  recordFailure: (attempt: InvoiceAttempt, uncertain: boolean) => Promise<void>;
+  recordPaid: (attempt: InvoiceAttempt, chargeId: string) => Promise<void | boolean>;
+  recordFailure: (attempt: InvoiceAttempt, uncertain: boolean, chargeId?: string) => Promise<void>;
 }) {
   const prepared = await deps.prepare();
   if (prepared.kind === "paid") return { status: 200, ok: true, alreadyPaid: true, chargeId: prepared.chargeId };
@@ -35,14 +35,14 @@ export async function collectInvoiceBalance(deps: {
     // Only an explicit Clover card decline (402) or invalid card request (400)
     // with no returned charge can safely allow a fresh payment attempt.
     const uncertain = !([400, 402].includes(result.httpStatus) && !result.charge.id);
-    await deps.recordFailure(attempt, uncertain);
+    await deps.recordFailure(attempt, uncertain, result.charge.id);
     return { status: uncertain ? 409 : 400, ok: false, error: uncertain
       ? "Payment needs office verification. Do not pay again. Call (470) 485-3123."
       : "The card payment was not approved. Check the card details or contact your bank." };
   }
-  try { await deps.recordPaid(attempt, result.charge.id!); }
+  try { if (await deps.recordPaid(attempt, result.charge.id!) === false) return { status: 200, ok: true, alreadyPaid: true }; }
   catch {
-    await deps.recordFailure(attempt, true).catch(() => {});
+    await deps.recordFailure(attempt, true, result.charge.id).catch(() => {});
     return { status: 409, ok: false, error: "Clover approved the payment, but the invoice is still being reconciled. Do not pay again. Call (470) 485-3123." };
   }
   return { status: 200, ok: true, alreadyPaid: false, chargeId: result.charge.id, amountCents: attempt.amountCents };

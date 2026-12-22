@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { alertJobAssignment, queueOfficeRecordedPaymentAlert, queueOwnerActivity } from "../../lib/owner-push.js";
 import { ownerMutationActivity } from "../../lib/owner-activity.js";
-import { createInvoicePaymentLink } from "../../lib/invoice-payment.js";
+import { createInvoicePaymentLink, prepareInvoiceAttempt, recordInvoicePayment, recordInvoicePaymentFailure } from "../../lib/invoice-payment.js";
+import { collectInvoiceBalance } from "../../lib/invoice-payment-policy.js";
 import { allowsCustomerJobNotification } from "../../lib/customer-notification-policy.js";
 import { checkServiceAddressText } from "../../lib/service-area-check.js";
 import type { Config, Context } from "@netlify/functions";
@@ -1184,124 +1186,52 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         return json({ error: "Start the charge again" }, { status: 400 });
       }
 
-      const chargeResponse = await fetch(`${settings.apiUrl}/v1/charges`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${settings.privateKey}`,
-          "content-type": "application/json",
-          "idempotency-key": idempotencyKey,
-          "x-forwarded-for": context.ip
-        },
-        body: JSON.stringify({
-          amount: amountCents,
-          currency: "usd",
-          source: token,
-          description: `DCA custom task - ${description.slice(0, 180)}`,
-          ecomind: "moto",
-          metadata: {
-            customerName,
-            customerEmail: customerEmail || "",
-            customerPhone: customerPhone || "",
-            enteredBy: account.name
-          }
-        })
+      const fingerprint = createHash("sha256").update(JSON.stringify([customerEmail?.toLowerCase()||"",customerPhone||"",customerName.toLowerCase(),description,amountCents])).digest("hex");
+      const reserved = await db.transaction(async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"custom-charge:" + fingerprint}))`);
+        const marker = "custom-charge:" + fingerprint;
+        const [prior] = await tx.select({id:jobs.id,customerId:jobs.customerId,status:jobs.status}).from(jobs)
+          .innerJoin(jobEvents,eq(jobEvents.jobId,jobs.id))
+          .where(and(eq(jobEvents.kind,"custom_charge_reservation"),eq(jobEvents.message,marker),ne(jobs.status,"cancelled")))
+          .orderBy(desc(jobs.createdAt)).limit(1);
+        if (prior) {
+          const [pending] = await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,prior.id),eq(payments.provider,"clover_invoice"),inArray(payments.status,["processing","unknown"]))).limit(1);
+          if (prior.status !== "completed" || pending) return {id:prior.id,customerId:prior.customerId,reused:true};
+          // Same amount/task shortly after confirmation must be checked before repeating.
+          const [recent] = await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,prior.id),eq(payments.status,"paid"),gte(payments.createdAt,new Date(Date.now()-30*60*1000)))).limit(1);
+          if (recent) return {id:prior.id,customerId:prior.customerId,reused:true};
+        }
+        let customer = null;
+        if(customerEmail||customerPhone){
+          const [found]=await tx.select().from(customers).where(or(customerEmail?eq(customers.email,customerEmail):undefined,customerPhone?eq(customers.phone,customerPhone):undefined)).limit(1);
+          customer=found||null;
+        }
+        if(!customer){
+          const [created]=await tx.insert(customers).values({name:customerName,email:customerEmail,phone:customerPhone,notes:"Added through a custom charge",cloverSyncStatus:"pending"}).returning();
+          customer=created;
+        }
+        const [job] = await tx.insert(jobs).values({customerId:customer.id,serviceType:"Custom task",status:"payment_pending",source:"manual",priceCents:amountCents,notes:description}).returning({id:jobs.id,customerId:jobs.customerId});
+        await tx.insert(jobItems).values({jobId:job.id,kind:"custom",label:description,quantity:1,unitPriceCents:amountCents,amountCents});
+        await tx.insert(jobEvents).values({jobId:job.id,employeeId:account.id,kind:"custom_charge_reservation",message:marker});
+        return {...job,reused:false};
       });
-      const chargeData = (await chargeResponse.json().catch(() => ({}))) as {
-        id?: string;
-        status?: string;
-        message?: string;
-        error?: { message?: string };
-      };
-
-      if (!chargeResponse.ok || !chargeData.id) {
-        console.error("custom Clover charge failed", {
-          status: chargeResponse.status,
-          message: chargeData.message || chargeData.error?.message || "unknown"
-        });
-        return json(
-          { error: chargeData.message || chargeData.error?.message || "The card could not be charged" },
-          { status: 400 }
-        );
-      }
-
-      const [alreadySaved] = await db
-        .select({ id: payments.id })
-        .from(payments)
-        .where(eq(payments.providerRef, chargeData.id));
-      if (alreadySaved) {
-        return json({ ok: true, chargeId: chargeData.id, duplicate: true });
-      }
-
-      let customer = null;
-      if (customerEmail || customerPhone) {
-        const matches = await db
-          .select()
-          .from(customers)
-          .where(
-            or(
-              customerEmail ? eq(customers.email, customerEmail) : undefined,
-              customerPhone ? eq(customers.phone, customerPhone) : undefined
-            )
-          )
-          .limit(1);
-        customer = matches[0] || null;
-      }
-      if (!customer) {
-        const inserted = await db
-          .insert(customers)
-          .values({
-            name: customerName,
-            email: customerEmail,
-            phone: customerPhone,
-            notes: "Added through a custom charge",
-            cloverSyncStatus: "pending"
-          })
-          .returning();
-        customer = inserted[0];
-        // Clover is told about the new account, but it is never allowed to hold
-        // up taking the money: the sync is raced against a short timeout and a
-        // miss leaves the account pending for the office to retry.
-        await syncCustomerAndRecord(customer, { timeoutMs: CLOVER_INLINE_TIMEOUT_MS });
-      }
-
-      const insertedJobs = await db
-        .insert(jobs)
-        .values({
-          customerId: customer.id,
-          serviceType: "Custom task",
-          status: "completed",
-          priceCents: amountCents,
-          notes: description,
-          completedAt: new Date()
-        })
-        .returning({ id: jobs.id });
-      const jobId = insertedJobs[0].id;
-
-      await db.insert(jobItems).values({
-        jobId,
-        kind: "custom",
-        label: description,
-        quantity: 1,
-        unitPriceCents: amountCents,
-        amountCents
+      const jobId=reserved.id;
+      const result=await collectInvoiceBalance({
+        prepare:()=>prepareInvoiceAttempt({jobId,customerId:reserved.customerId,token:"custom-charge:"+fingerprint,clientKey:idempotencyKey,expectedCents:amountCents,actorId:account.id}),
+        charge:async attempt=>{
+          const response=await fetch(settings.apiUrl+"/v1/charges",{method:"POST",signal:AbortSignal.timeout(12000),headers:{authorization:"Bearer "+settings.privateKey,"content-type":"application/json","idempotency-key":attempt.key,"x-forwarded-for":context.ip},body:JSON.stringify({amount:attempt.amountCents,currency:"usd",source:token,capture:true,ecomind:"moto",external_reference_id:attempt.externalReference,description:`DCA custom task - ${description.slice(0,180)}`,metadata:{jobId:String(jobId),enteredBy:account.name}})});
+          return {httpStatus:response.status,charge:await response.json().catch(()=>({}))};
+        }, recordPaid:(attempt,chargeId)=>recordInvoicePayment(attempt,chargeId,{notify:false}),recordFailure:recordInvoicePaymentFailure
       });
-      await db.insert(payments).values({
-        jobId,
-        customerId: customer.id,
-        amountCents,
-        provider: "clover",
-        providerRef: chargeData.id,
-        status: "paid"
-      });
-      await db.insert(jobEvents).values({
-        jobId,
-        employeeId: account.id,
-        kind: "payment",
-        message: `${account.name} collected a custom charge`
-      });
-
-      queueOfficeRecordedPaymentAlert(context, jobId, chargeData.id);
-      return json({ ok: true, chargeId: chargeData.id });
+      if(!result.ok){
+        // A clear decline can be retried against this same job. Uncertain
+        // attempts retain the reservation and block another card collection.
+        return json({error:result.error,jobId},{status:result.status});
+      }
+      if(result.alreadyPaid) return json({ok:true,duplicate:true,chargeId:result.chargeId,jobId});
+      await db.update(jobs).set({status:"completed",completedAt:new Date()}).where(eq(jobs.id,jobId));
+      queueOfficeRecordedPaymentAlert(context,jobId,result.chargeId || null);
+      return json({ok:true,chargeId:result.chargeId,jobId});
     }
 
     // --- What this app can collect, send and show -------------------------
@@ -1607,86 +1537,27 @@ const handleManagerRequest = async (req: Request, context: Context) => {
           return json({ error: "Start the payment again" }, { status: 400 });
         }
 
-        const chargeResponse = await fetch(`${settings.apiUrl}/v1/charges`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${settings.privateKey}`,
-            "content-type": "application/json",
-            "idempotency-key": idempotencyKey,
-            "x-forwarded-for": context.ip
-          },
-          body: JSON.stringify({
-            amount: amountCents,
-            currency: "usd",
-            source: token,
-            description: `DCA job #${jobId} - ${existing.serviceType}`.slice(0, 200),
-            ecomind: "moto",
-            metadata: {
-              jobId: String(jobId),
-              serviceType: existing.serviceType,
-              collectedBy: account.name
-            }
-          })
+        const result = await collectInvoiceBalance({
+          prepare: () => prepareInvoiceAttempt({ jobId, customerId: existing.customerId, token: "manager-job:" + jobId, clientKey: idempotencyKey, expectedCents: amountCents, requestedCents: amountCents, actorId: account.id }),
+          charge: async attempt => {
+            const response = await fetch(settings.apiUrl + "/v1/charges", {method:"POST",signal:AbortSignal.timeout(12000),headers:{authorization:"Bearer "+settings.privateKey,"content-type":"application/json","idempotency-key":attempt.key,"x-forwarded-for":context.ip},
+              body:JSON.stringify({amount:attempt.amountCents,currency:"usd",source:token,capture:true,ecomind:"moto",external_reference_id:attempt.externalReference,description:`DCA job #${jobId} - ${existing.serviceType}`.slice(0,200), metadata:{jobId:String(jobId),serviceType:existing.serviceType,collectedBy:account.name}})});
+            return {httpStatus:response.status,charge:await response.json().catch(()=>({}))};
+          }, recordPaid: (attempt,chargeId)=>recordInvoicePayment(attempt,chargeId,{notify:false}), recordFailure: recordInvoicePaymentFailure
         });
-        const chargeData = (await chargeResponse.json().catch(() => ({}))) as {
-          id?: string;
-          message?: string;
-          error?: { message?: string };
-        };
-
-        if (!chargeResponse.ok || !chargeData.id) {
-          console.error("job Clover charge failed", {
-            jobId,
-            status: chargeResponse.status,
-            message: chargeData.message || chargeData.error?.message || "unknown"
-          });
-          return json(
-            {
-              error:
-                chargeData.message ||
-                chargeData.error?.message ||
-                "The card could not be charged"
-            },
-            { status: 400 }
-          );
-        }
-
+        if (!result.ok) return json({error:result.error}, {status:result.status});
+        if (result.alreadyPaid) return json({...await loadJob(jobId),duplicate:true,chargeId:result.chargeId});
         provider = "clover";
-        providerRef = chargeData.id;
-
-        // A retried request that Clover answered from its idempotency cache
-        // must not add the money to the job a second time.
-        const [alreadySaved] = await db
-          .select({ id: payments.id })
-          .from(payments)
-          .where(eq(payments.providerRef, providerRef));
-        if (alreadySaved) {
-          const settled = await loadJob(jobId);
-          return json({ ...settled, duplicate: true, chargeId: providerRef });
-        }
+        providerRef = result.chargeId || null;
+      } else {
+        await db.insert(payments).values({
+          jobId,customerId:existing.customerId,amountCents,provider,providerRef,status:"paid",method:chosen,reference,note,receivedBy:account.id
+        });
+        await db.insert(jobEvents).values({
+          jobId,employeeId:account.id,kind:"payment",
+          message:`${account.name} collected ${money(amountCents)} by ${methodLabel(chosen).toLowerCase()}` + (reference ? ` (ref ${reference})` : "")
+        });
       }
-
-      await db.insert(payments).values({
-        jobId,
-        customerId: existing.customerId,
-        amountCents,
-        provider,
-        providerRef,
-        status: "paid",
-        method: chosen,
-        reference,
-        note,
-        receivedBy: account.id
-      });
-
-      await db.insert(jobEvents).values({
-        jobId,
-        employeeId: account.id,
-        kind: "payment",
-        message:
-          `${account.name} collected ${money(amountCents)} by ${methodLabel(chosen).toLowerCase()}` +
-          (reference ? ` (ref ${reference})` : "")
-      });
 
       const collected = await collectedForJob(jobId);
       const balanceCents = Math.max(0, existing.priceCents - collected);
@@ -3636,7 +3507,8 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       // Everything except the status chips, so the count on each chip says how
       // many requests that chip would show under the filters already in force.
       const base: Array<SQL | undefined> = [];
-      if (source === "meta_lead_ads") base.push(sql`(${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads')`);
+      if (source === "phone") base.push(sql`(${leads.source} = 'phone' or ${leads.formName} = 'manual-call')`);
+      else if (source === "meta_lead_ads") base.push(sql`(${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads')`);
       else if (source === "customer_sms") base.push(sql`(${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms')`);
       else if (source && LEAD_SOURCE_VALUES.includes(source)) base.push(eq(leads.source, source));
       // Historical Grow requests with a furnace add-on retained the correct promotion.
@@ -3795,8 +3667,9 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       if (!LEAD_SOURCE_VALUES.includes(source)) {
         return json({ error: "Choose where this request came from" }, { status: 400 });
       }
-      if (!String(body.customerName || body.name || "").trim()) {
-        return json({ error: "Enter the customer's name" }, { status: 400 });
+      const isCall = body.callMode === true || source === "phone";
+      if (!String(body.customerName || body.name || "").trim() && !(isCall && String(body.phone || "").trim())) {
+        return json({ error: "Enter the customer's name or callback number for a call" }, { status: 400 });
       }
       if (!String(body.phone || "").trim() && !String(body.email || "").trim()) {
         return json(
@@ -3805,7 +3678,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         );
       }
 
-      const draft = genericAdapter(body, { source });
+      const draft = genericAdapter({ ...body, formName: isCall ? "manual-call" : "manual-request" }, { source });
       const result = await ingestLead(draft);
       await db.insert(leadEvents).values({
         leadId: result.lead.id,
