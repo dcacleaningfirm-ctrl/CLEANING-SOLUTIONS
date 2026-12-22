@@ -1,6 +1,6 @@
 import { alertOfficePayment } from "./office-payment-alert.js";
 import crypto from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { jobEvents, jobs, payments } from "../db/schema.js";
 import { invoiceBalance, type InvoiceAttempt, type Preparation } from "./invoice-payment-policy.js";
@@ -76,7 +76,8 @@ export async function recordInvoicePayment(attempt: InvoiceAttempt, chargeId: st
     const [existing] = await tx.select().from(payments).where(eq(payments.id, attempt.id)).limit(1);
     if (existing?.status === "paid") return false;
     if (!existing || existing.jobId !== attempt.jobId) throw Error("Payment reservation unavailable");
-    const [duplicate] = await tx.select({ id: payments.id }).from(payments).where(eq(payments.providerRef, chargeId)).limit(1);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"clover-charge:" + chargeId}))`);
+    const [duplicate] = await tx.select({ id: payments.id }).from(payments).where(and(eq(payments.providerRef, chargeId),ne(payments.id,attempt.id))).limit(1);
     if (duplicate && duplicate.id !== attempt.id) {
       await tx.update(payments).set({ status: "duplicate", note: "Charge already recorded in payment #" + duplicate.id }).where(eq(payments.id, attempt.id));
       return false;
@@ -84,6 +85,13 @@ export async function recordInvoicePayment(attempt: InvoiceAttempt, chargeId: st
     await tx.update(payments).set({ status: "paid", provider: "clover", providerRef: chargeId,
       note: "Customer paid invoice balance through the secure Clover payment link. Reference " + attempt.externalReference }).where(eq(payments.id, attempt.id));
     await tx.insert(jobEvents).values({ jobId: attempt.jobId, kind: "payment", message: `Invoice payment of $${(attempt.amountCents/100).toFixed(2)} received through Clover. Charge ${chargeId}.` });
+    // Custom tasks are created solely to reserve a payment, not as booked
+    // appointments. Complete one only after a verified full collection.
+    const [job]=await tx.select({id:jobs.id,status:jobs.status,serviceType:jobs.serviceType,priceCents:jobs.priceCents}).from(jobs).where(eq(jobs.id,attempt.jobId)).limit(1);
+    if(job?.serviceType==="Custom task"&&job.status==="payment_pending"){
+      const [paid]=await tx.select({cents:sql<number>`cast(coalesce(sum(${payments.amountCents}),0) as int)`}).from(payments).where(and(eq(payments.jobId,attempt.jobId),eq(payments.status,"paid")));
+      if(Number(paid?.cents||0)>=job.priceCents)await tx.update(jobs).set({status:"completed",completedAt:new Date()}).where(eq(jobs.id,attempt.jobId));
+    }
     if(options.bookingDeposit) await tx.insert(jobEvents).values({jobId:attempt.jobId,kind:"status",message:"Deposit requirement satisfied — office appointment confirmation required"});
     return true;
   });

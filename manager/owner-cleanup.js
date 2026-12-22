@@ -248,15 +248,19 @@
           actions.style.flexWrap = "wrap";
           actions.style.gap = "8px";
           actions.style.marginTop = "8px";
-          if (payment.provider === "clover" && payment.providerRef && Number(payment.amountCents) > 0) {
+          var pending = payment.provider === "clover_invoice" && ["unknown","processing"].includes(payment.status);
+          if (pending) { var note=document.createElement("p");note.className="muted";note.textContent=payment.note || "Payment needs verification. Do not charge again.";row.appendChild(note); }
+          if ((payment.provider === "clover" || pending) && payment.providerRef && Number(payment.amountCents) > 0) {
             var sync = document.createElement("button");
             sync.type = "button";
             sync.className = "btn btn-ghost btn-sm";
             sync.setAttribute("data-owner-sync-payment", String(payment.id));
-            sync.textContent = "Sync Clover refund";
+            sync.textContent = pending ? "Verify pending Clover payment" : "Sync Clover refund";
+            sync.setAttribute("data-verify-pending",pending?"yes":"no");
+            sync.setAttribute("data-needs-charge",String(payment.providerRef).startsWith("attempt:")?"yes":"no");
             actions.appendChild(sync);
           }
-          actions.appendChild(recordActionButton("Delete false payment", "payment", payment.id));
+          if (!pending) actions.appendChild(recordActionButton("Delete false payment", "payment", payment.id));
           row.appendChild(actions);
           wrap.appendChild(row);
         });
@@ -267,13 +271,16 @@
 
   function syncPayment(paymentId, button) {
     if (!verifiedOwner || !paymentId) return;
+    var chargeId;
+    var pending=button.getAttribute("data-verify-pending")==="yes";
+    if(button.getAttribute("data-needs-charge")==="yes"){chargeId=window.prompt("Enter the existing Clover charge ID that matches the original payment reference. Do not create another charge.");if(!chargeId)return;}
     button.disabled = true;
     button.textContent = "Checking Clover…";
     fetch("/api/manager-payment-reconcile", {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ paymentId: paymentId })
+      body: JSON.stringify({ paymentId: paymentId, chargeId:chargeId })
     })
       .then(function (res) {
         return res.json().then(function (data) {
@@ -282,7 +289,7 @@
         });
       })
       .then(function (data) {
-        if (Number(data.refundedCents || 0) > 0) {
+        if (pending) { toast(data.confirmed?"Clover payment confirmed and recorded.":"Clover verification completed; check the updated payment status."); } else if (Number(data.refundedCents || 0) > 0) {
           toast("Clover refund synced: " + money(data.refundedCents) + " refunded. Net collected is now " + money(data.netPaidCents) + ".");
         } else {
           toast("Clover reports no refund on this charge. Revenue is unchanged.");
@@ -295,7 +302,7 @@
       .catch(function (error) {
         toast(error.message || "Could not reconcile Clover payment.");
         button.disabled = false;
-        button.textContent = "Sync Clover refund";
+        button.textContent = pending ? "Verify pending Clover payment" : "Sync Clover refund";
       });
   }
 

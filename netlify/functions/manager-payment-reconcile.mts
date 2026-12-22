@@ -35,13 +35,13 @@ export default async (req: Request) => {
   if (!apiKey) return json({ error: "Clover is not configured" }, { status: 503 });
 
   try {
-    const result = await reconcileCloverRefundForPayment(paymentId, { apiKey, environment });
+    const result = await reconcileCloverRefundForPayment(paymentId, { apiKey, environment },typeof body?.chargeId==="string"?body.chargeId:undefined);
     if (!result.ok) {
       if (result.reason === "missing") return json({ error: "Payment not found" }, { status: 404 });
       if (result.reason === "not_clover_charge") {
-        return json({ error: "This payment is not a Clover charge that can be reconciled." }, { status: 409 });
+        return json({ error: "This payment needs verification. For an unknown attempt, enter the actual Clover charge ID matching its original reference. Do not charge again." }, { status: 409 });
       }
-      return json({ error: "Clover charge lookup failed", detail: result.detail || null }, { status: 502 });
+      return json({ error: "Clover charge lookup failed", detail: "Check the original reference, amount and status in Clover; do not charge again." }, { status: 502 });
     }
     return json(result);
   } catch (error) {

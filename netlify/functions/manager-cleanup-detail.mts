@@ -43,6 +43,7 @@ export default async (req: Request) => {
       status: payments.status,
       method: payments.method,
       reference: payments.reference,
+      note: payments.note,
       createdAt: payments.createdAt
     })
     .from(payments)

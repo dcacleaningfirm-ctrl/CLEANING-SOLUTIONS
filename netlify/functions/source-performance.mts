@@ -42,17 +42,17 @@ export default async (req: Request, _context: Context) => {
   const campaignKey = sql<string>`coalesce(nullif(${leads.raw}->'attribution'->>'utm_campaign', ''), nullif(${leads.campaign}, ''), nullif(${leads.promotionCode}, ''), 'unattributed')`;
   // Deduplicate receipts before joining attribution; multiple leads for a job
   // must never multiply the job's revenue. Conflicting job sources remain unknown.
-  const receipts = sql`select distinct on (case when provider_ref is null then 'row:'||id::text else provider||':'||provider_ref end)
+  const receipts = sql`select distinct on (case when nullif(trim(provider_ref),'') is null then 'row:'||id::text else provider||':'||provider_ref end)
       job_id, amount_cents, created_at, id, provider, note
     from payments where status='paid' and created_at <= now() at time zone 'UTC'
-    order by (case when provider_ref is null then 'row:'||id::text else provider||':'||provider_ref end), id`;
+    order by (case when nullif(trim(provider_ref),'') is null then 'row:'||id::text else provider||':'||provider_ref end), id`;
   function aggregate(key: typeof sourceKey, excludeUnattributed=false) {
     return db.select({
       key:sql<string>`key`, leads:sql<number>`sum(lead_count)::int`, bookings:sql<number>`sum(booking_count)::int`,
       revenueCents:sql<number>`coalesce(sum(revenue_cents),0)::int`
     }).from(sql`(
       with matching as (select id, job_id, source_ref, source, ${key} as key from leads where submitted_at >= ${since} and submitted_at <= now() at time zone 'UTC'),
-      lead_counts as (select key, count(distinct case when source_ref is null then 'lead:'||id::text else source||':'||source_ref end) as n from matching group by key),
+      lead_counts as (select key, count(distinct case when nullif(trim(source_ref),'') is null then 'lead:'||id::text else source||':'||source_ref end) as n from matching group by key),
       attributed as (select job_id, case when count(distinct key)=1 then min(key) else 'unknown — conflicting attribution' end as key
         from matching where job_id is not null group by job_id),
       job_balances as (select job_id,sum(amount_cents) as net from (${receipts}) unique_receipts group by job_id)
@@ -87,15 +87,15 @@ export default async (req: Request, _context: Context) => {
         sum(case when amount_cents<0 or (provider='clover' and note like 'Customer paid invoice balance through the secure Clover payment link. Reference %') then amount_cents else 0 end) over(partition by job_id) as confirmed_capture_net
       from unique_receipts
     ), milestones as (
-      select j.id,j.created_at,j.completed_at,j.status,j.price_cents,coalesce(a.source_key,nullif(j.source,''),'unknown') as source_key,
+      select j.id,j.created_at,j.completed_at,j.status,j.price_cents,coalesce(a.source_key,case when j.source='phone' then 'Phone call — ad source unconfirmed' when j.source='website' then 'Website — ad source unconfirmed' else nullif(j.source,'') end,'unknown') as source_key,
         min(r.created_at) filter(where r.collected >= ceil(j.price_cents*0.20)) as deposit_at,
         coalesce(max(r.net),0) as net, coalesce(max(r.confirmed_capture_net),0) as confirmed_capture_net
       from jobs j left join running r on r.job_id=j.id left join attributed a on a.job_id=j.id
       where j.status not in ('cancelled','payment_pending') group by j.id,a.source_key
     )
     select source_key,'request' as stage from (
-      select distinct on(case when source_ref is null then 'lead:'||id::text else source||':'||source_ref end) source_key,submitted_at
-      from lead_rows order by (case when source_ref is null then 'lead:'||id::text else source||':'||source_ref end),id
+      select distinct on(case when nullif(trim(source_ref),'') is null then 'lead:'||id::text else source||':'||source_ref end) source_key,submitted_at
+      from lead_rows order by (case when nullif(trim(source_ref),'') is null then 'lead:'||id::text else source||':'||source_ref end),id
     ) unique_leads,boundaries where submitted_at between start_at and end_at
     union all select source_key,'booking' from milestones,boundaries where created_at between start_at and end_at
     union all select source_key,'deposit' from milestones,boundaries where price_cents>0 and net>=ceil(price_cents*0.20) and deposit_at between start_at and end_at

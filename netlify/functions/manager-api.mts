@@ -1187,19 +1187,30 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       }
 
       const fingerprint = createHash("sha256").update(JSON.stringify([customerEmail?.toLowerCase()||"",customerPhone||"",customerName.toLowerCase(),description,amountCents])).digest("hex");
+      const keyHash = createHash("sha256").update(idempotencyKey).digest("hex");
       const reserved = await db.transaction(async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"custom-charge-key:" + keyHash}))`);
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"custom-charge:" + fingerprint}))`);
         const marker = "custom-charge:" + fingerprint;
+        const keyMarker=keyHash+":"+fingerprint;
+        const [sameKey]=await tx.select({id:jobs.id,customerId:jobs.customerId,message:jobEvents.message}).from(jobs)
+          .innerJoin(jobEvents,eq(jobEvents.jobId,jobs.id))
+          .where(and(eq(jobEvents.kind,"custom_charge_key"),sql`split_part(${jobEvents.message},':',1)=${keyHash}`)).limit(1);
+        if(sameKey){
+          if(sameKey.message!==keyMarker)return {error:"This payment attempt belongs to different details. Review the original task before charging."};
+          return {id:sameKey.id,customerId:sameKey.customerId,reused:true};
+        }
+        const rememberKey=async(jobId:number)=>{await tx.insert(jobEvents).values({jobId,employeeId:account.id,kind:"custom_charge_key",message:keyMarker});};
         const [prior] = await tx.select({id:jobs.id,customerId:jobs.customerId,status:jobs.status}).from(jobs)
           .innerJoin(jobEvents,eq(jobEvents.jobId,jobs.id))
           .where(and(eq(jobEvents.kind,"custom_charge_reservation"),eq(jobEvents.message,marker),ne(jobs.status,"cancelled")))
           .orderBy(desc(jobs.createdAt)).limit(1);
         if (prior) {
           const [pending] = await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,prior.id),eq(payments.provider,"clover_invoice"),inArray(payments.status,["processing","unknown"]))).limit(1);
-          if (prior.status !== "completed" || pending) return {id:prior.id,customerId:prior.customerId,reused:true};
+          if (prior.status !== "completed" || pending) {await rememberKey(prior.id);return {id:prior.id,customerId:prior.customerId,reused:true};}
           // Same amount/task shortly after confirmation must be checked before repeating.
           const [recent] = await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,prior.id),eq(payments.status,"paid"),gte(payments.createdAt,new Date(Date.now()-30*60*1000)))).limit(1);
-          if (recent) return {id:prior.id,customerId:prior.customerId,reused:true};
+          if (recent) {await rememberKey(prior.id);return {id:prior.id,customerId:prior.customerId,reused:true};}
         }
         let customer = null;
         if(customerEmail||customerPhone){
@@ -1213,8 +1224,10 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         const [job] = await tx.insert(jobs).values({customerId:customer.id,serviceType:"Custom task",status:"payment_pending",source:"manual",priceCents:amountCents,notes:description}).returning({id:jobs.id,customerId:jobs.customerId});
         await tx.insert(jobItems).values({jobId:job.id,kind:"custom",label:description,quantity:1,unitPriceCents:amountCents,amountCents});
         await tx.insert(jobEvents).values({jobId:job.id,employeeId:account.id,kind:"custom_charge_reservation",message:marker});
+        await rememberKey(job.id);
         return {...job,reused:false};
       });
+      if("error" in reserved) return json({error:reserved.error},{status:409});
       const jobId=reserved.id;
       const result=await collectInvoiceBalance({
         prepare:()=>prepareInvoiceAttempt({jobId,customerId:reserved.customerId,token:"custom-charge:"+fingerprint,clientKey:idempotencyKey,expectedCents:amountCents,actorId:account.id}),
@@ -1229,7 +1242,6 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         return json({error:result.error,jobId},{status:result.status});
       }
       if(result.alreadyPaid) return json({ok:true,duplicate:true,chargeId:result.chargeId,jobId});
-      await db.update(jobs).set({status:"completed",completedAt:new Date()}).where(eq(jobs.id,jobId));
       queueOfficeRecordedPaymentAlert(context,jobId,result.chargeId || null);
       return json({ok:true,chargeId:result.chargeId,jobId});
     }
@@ -1550,13 +1562,15 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         provider = "clover";
         providerRef = result.chargeId || null;
       } else {
-        await db.insert(payments).values({
-          jobId,customerId:existing.customerId,amountCents,provider,providerRef,status:"paid",method:chosen,reference,note,receivedBy:account.id
+        const saved=await db.transaction(async tx=>{
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + jobId}))`);
+          const [pending]=await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,jobId),eq(payments.provider,"clover_invoice"),inArray(payments.status,["processing","unknown"]))).limit(1);
+          if(pending)return false;
+          await tx.insert(payments).values({jobId,customerId:existing.customerId,amountCents,provider,providerRef,status:"paid",method:chosen,reference,note,receivedBy:account.id});
+          await tx.insert(jobEvents).values({jobId,employeeId:account.id,kind:"payment",message:`${account.name} collected ${money(amountCents)} by ${methodLabel(chosen).toLowerCase()}` + (reference ? ` (ref ${reference})` : "")});
+          return true;
         });
-        await db.insert(jobEvents).values({
-          jobId,employeeId:account.id,kind:"payment",
-          message:`${account.name} collected ${money(amountCents)} by ${methodLabel(chosen).toLowerCase()}` + (reference ? ` (ref ${reference})` : "")
-        });
+        if(!saved)return json({error:"A card payment is awaiting verification. Reconcile it before recording another payment on this job."},{status:409});
       }
 
       const collected = await collectedForJob(jobId);
