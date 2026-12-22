@@ -804,7 +804,7 @@
             errorsEl.textContent = '';
             fetch('/api/web-booking-deposit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
               .then(function (res) { return res.json().then(function (data) { if (!res.ok || !data.serverPriced || !data.paymentUrl) throw new Error(data.error || 'Checkout unavailable'); return data; }); })
-              .then(function (data) { location.assign(data.paymentUrl); })
+              .then(function (data) { if (window.dcaContinueToDeposit) window.dcaContinueToDeposit(data); else location.assign(data.paymentUrl); })
               .catch(function (error) { errorsEl.textContent = error.message + '. Please call (470) 485-3123 if you need help.'; })
               .finally(function () { submitBtn.disabled = false; submitBtn.textContent = 'Continue to secure deposit'; });
         }
