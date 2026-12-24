@@ -151,6 +151,9 @@ export const PERMISSIONS = {
   // The inbound request queue. Every lead carries the caller's contact
   // details, so this is a customer contact list by another name.
   leads: "leads",
+  // Opt-in, manually filed business Google Voice messages. Strictly owner or
+  // explicit Admin role; not general contacts, Gmail, or the lead queue.
+  businessMessages: "business_messages",
   // Promotions and campaign material.
   marketing: "marketing",
   // The Customer Marketing Center: segmenting the customer database by what
@@ -233,13 +236,14 @@ export const OWNER_PERMISSIONS: Permission[] = Array.from(
     ...ADMIN_PERMISSIONS,
     ...TECHNICIAN_PERMISSIONS,
     ...OWNER_ONLY_PERMISSIONS,
-    "job_payment_links"
+    "job_payment_links",
+    "business_messages"
   ])
 );
 
 const ROLE_PERMISSIONS: Record<string, Permission[]> = {
   owner: OWNER_PERMISSIONS,
-  admin: ADMIN_PERMISSIONS,
+  admin: [...ADMIN_PERMISSIONS, "business_messages"],
   manager: ADMIN_PERMISSIONS,
   management_specialist: MANAGEMENT_SPECIALIST_PERMISSIONS,
   technician: TECHNICIAN_PERMISSIONS,
@@ -272,6 +276,7 @@ export const NAV_SECTIONS: { view: string; label: string; permission: Permission
   { view: "dashboard", label: "Dashboard", permission: "dashboard" },
   { view: "book", label: "Book", permission: "book" },
   { view: "leads", label: "Leads", permission: "leads" },
+  { view: "messages", label: "Messages", permission: "business_messages" },
   { view: "jobs", label: "Jobs", permission: "jobs" },
   { view: "maps", label: "Map & route", permission: "jobs" },
   { view: "customers", label: "Customers", permission: "customers" },

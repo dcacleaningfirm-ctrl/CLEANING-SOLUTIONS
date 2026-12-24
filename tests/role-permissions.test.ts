@@ -237,6 +237,7 @@ test("each role is only offered the sections it may open", () => {
     "dashboard",
     "book",
     "leads",
+    "messages",
     "jobs",
     "maps",
     "customers",
@@ -257,7 +258,7 @@ test("each role is only offered the sections it may open", () => {
     "commercial",
     "grow"
   ]);
-  assert.deepEqual(navigationFor("admin"), ["dashboard", "book", "jobs", "maps", "charges", "crew"]);
+  assert.deepEqual(navigationFor("admin"), ["dashboard", "book", "messages", "jobs", "maps", "charges", "crew"]);
   assert.deepEqual(navigationFor("technician"), ["jobs", "maps"]);
 });
 

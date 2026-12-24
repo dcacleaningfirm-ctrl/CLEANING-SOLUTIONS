@@ -120,6 +120,7 @@
     { view: "dashboard", permission: "dashboard" },
     { view: "book", permission: "book" },
     { view: "leads", permission: "leads" },
+    { view: "messages", permission: "business_messages" },
     { view: "jobs", permission: "jobs" },
     { view: "maps", permission: "jobs" },
     { view: "customers", permission: "customers" },
@@ -538,6 +539,7 @@
 
   // ---------- login ----------
   function showLogin() {
+    if (window.DCAOfficeMessages) window.DCAOfficeMessages.clear();
     document.getElementById("app").hidden = true;
     document.getElementById("login").hidden = false;
     // Nothing from the last session stays on screen behind the login card: the
@@ -636,6 +638,10 @@
     document.querySelectorAll(".view").forEach(function (v) {
       v.classList.toggle("active", v.id === "view-" + name);
     });
+    if (name !== "messages" && window.DCAOfficeMessages) window.DCAOfficeMessages.clear();
+    if (name === "messages" && window.DCAOfficeMessages) {
+      window.DCAOfficeMessages.render(hasPerm("business_messages") && Boolean(state.me && !state.me.mustChangePin), showLogin);
+    }
     if (name === "dashboard") renderDashboard();
     if (name === "book") renderBook();
     if (name === "leads") renderLeads();
