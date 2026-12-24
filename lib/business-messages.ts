@@ -81,6 +81,9 @@ export async function handleBusinessMessages(req: Request, deps: BusinessMessage
     if (account.mustChangePin || !can(account.role, "business_messages")) return json({ error: "Only an owner or authorized Admin may access business messages." }, 403);
     const url = new URL(req.url);
     if (req.method === "GET") {
+      // Recheck authorization when opening an external reply workflow; no
+      // record lookup or message content is needed for that check.
+      if (url.searchParams.get("access") === "1") return json({ allowed: true });
       let peerPhone: string | undefined;
       const page = Number(url.searchParams.get("page") || 1);
       if (!Number.isSafeInteger(page) || page < 1 || page > 1000) return json({ error: "Invalid page." }, 400);

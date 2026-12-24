@@ -42,6 +42,17 @@ test("owner and explicit Admin only; no manager, specialist, tech, unknown or te
   assert.equal((await h.req()).status,401); assert.equal((await h.req("POST",sample)).status,401);
   assert.deepEqual(h.counters(),[0,0]);
 });
+test("opening external reply workflow rechecks active role without reading message data", async () => {
+  const h = harness("admin");
+  let gate = await h.req("GET",undefined,undefined,"?access=1");
+  assert.equal(gate.status,200);
+  assert.deepEqual(await gate.json(),{allowed:true});
+  h.account.role = "technician";
+  gate = await h.req("GET",undefined,undefined,"?access=1");
+  assert.equal(gate.status,403);
+  assert.deepEqual(h.counters(),[0,0]);
+});
+
 test("role revoked with stale owner cookie: no new read/write; inactive account denied", async () => {
   const h = harness();
   assert.equal((await h.req("POST",sample)).status,201);
@@ -96,7 +107,8 @@ test("Messages view renders manually recorded source labels and clears private d
     tagName: string;
     children: Node[] = [];
     textContent = ""; className = ""; style: Record<string, string> = {};
-    type = ""; value = ""; checked = false; disabled = false;
+    type = ""; value = ""; checked = false; disabled = false; hidden = false;
+    href = ""; rel = ""; target = ""; referrerPolicy = ""; placeholder = "";
     attributes: Record<string,string> = {};
     events: Record<string, (event: unknown)=> unknown> = {};
     constructor(tag: string) { this.tagName = tag; }
@@ -106,15 +118,19 @@ test("Messages view renders manually recorded source labels and clears private d
     addEventListener(type:string, fn:(e:unknown)=>unknown) { this.events[type]=fn; }
     setAttribute(key:string,val:string) { this.attributes[key]=val; }
     allText(): string { return [this.textContent,...this.children.map(c=>c.allText())].join(" "); }
+    allNodes(): Node[] { return [this,...this.children.flatMap(c=>c.allNodes())]; }
+    focus() {} select() {} scrollIntoView() {}
   }
   const root = new Node("section");
   const window: Record<string,any> = {};
   let requests = 0;
+  const paths: string[] = [], copied: string[] = [];
   let resolveResponse: ((r:unknown)=>void)|undefined;
   const context = vm.createContext({
     window, document: { getElementById:()=>root, createElement:(tag:string)=>new Node(tag) },
     Date, Intl, URLSearchParams, AbortController,
-    fetch: async () => { requests++; return new Promise(r=>resolveResponse=r); }
+    navigator: { clipboard: { writeText: async (v:string) => { copied.push(v); } } },
+    fetch: async (path:string) => { paths.push(path); requests++; return new Promise(r=>resolveResponse=r); }
   });
   vm.runInContext(readFileSync(new URL("../manager/office-messages.js", import.meta.url),"utf8"),context);
   const view = window.DCAOfficeMessages;
@@ -122,12 +138,45 @@ test("Messages view renders manually recorded source labels and clears private d
   view.render(false,()=>{}); assert.equal(requests,0); assert.equal(root.children.length,0);
   view.render(true,()=>{});
   assert.equal(requests,1); assert.match(root.allText(),/Manual log only/);
-  resolveResponse!({status:200,ok:true,json:async()=>({messages:[{...sample, body:"Synthetic inbound", source:"forwarded_inbound"},{...sample, body:"Synthetic outbound", source:"voice_outbound"}],hasMore:false})});
+  resolveResponse!({status:200,ok:true,json:async()=>({messages:[{...sample, peerPhone:"+14045550142", body:"Synthetic inbound", source:"forwarded_inbound"},{...sample, peerPhone:"+14045550142", body:"Synthetic outbound", source:"voice_outbound"}],hasMore:false})});
   await flush();
   assert.match(root.allText(),/Inbound · copied from forwarded notification.*Synthetic inbound/);
   assert.match(root.allText(),/Outbound · checked in Google Voice.*Synthetic outbound/);
+  const prepare = root.allNodes().find(n=>n.textContent==="Reply in Google Voice")!;
+  assert.ok(prepare);
+  const opening = prepare.events.click({});
+  assert.equal(paths[1],"/api/office-messages?access=1");
+  assert.doesNotMatch(root.allText(),/Copy reply draft/);
+  resolveResponse!({status:200,ok:true,json:async()=>({allowed:true})});
+  await opening;
+  const link = root.allNodes().find(n=>n.textContent==="Open conversation in Google Voice")!;
+  assert.equal(link.href,"https://voice.google.com/u/0/messages?itemId=t.%2B14045550142");
+  assert.equal(link.rel,"noopener noreferrer");
+  assert.equal(link.target,"_blank");
+  assert.equal(link.referrerPolicy,"no-referrer");
+  const draft = root.allNodes().find(n=>n.placeholder.includes("Write a reply"))!;
+  draft.value = "Synthetic draft, not sent";
+  await root.allNodes().find(n=>n.textContent==="Copy reply draft")!.events.click({});
+  assert.deepEqual(copied,["Synthetic draft, not sent"]);
+  assert.equal(requests,2,"copy must not send or write");
+  root.allNodes().find(n=>n.textContent==="File verified sent reply")!.events.click({});
+  const filing = root.allNodes().find(n=>n.tagName==="form")!;
+  const input = filing.allNodes().filter(n=>n.tagName==="input");
+  assert.equal(input.find(n=>n.type==="tel")!.value,"+14045550142");
+  assert.equal(input.find(n=>n.type==="datetime-local")!.value,"");
+  assert.equal(input.find(n=>n.type==="checkbox")!.checked,false);
+  assert.equal(filing.allNodes().find(n=>n.tagName==="textarea")!.value,"");
+  assert.equal(filing.allNodes().find(n=>n.tagName==="select")!.value,"voice_outbound");
+  assert.equal(requests,2,"manual log preparation must not save or send");
+  // The other row's reply cannot be opened after access revocation.
+  const other = root.allNodes().filter(n=>n.textContent==="Reply in Google Voice")[1];
+  const denied = other.events.click({});
+  assert.equal(requests,3);
+  resolveResponse!({status:403,ok:false,json:async()=>({error:"Role revoked"})});
+  await denied;
+  assert.doesNotMatch(root.allText(),/Synthetic inbound|Copy reply draft|Open conversation in Google Voice/);
   view.clear(); assert.equal(root.children.length,0);
-  view.render(true,()=>{}); assert.equal(requests,2);
+  view.render(true,()=>{}); assert.equal(requests,4);
   view.render(false,()=>{}); assert.equal(root.children.length,0);
   resolveResponse!({status:200,ok:true,json:async()=>({messages:[{...sample,body:"Private stale response"}]})});
   await flush();

@@ -47,7 +47,88 @@
     var response = await fetch("/api/office-messages" + path, Object.assign({credentials: "same-origin", cache: "no-store"}, options));
     return { status: response.status, ok: response.ok, data: await response.json() };
   }
-  async function load(results, nav, notice) {
+  // This is an official Google Voice browser navigation, not an API call:
+  // the observed conversation URL has itemId=t.<canonical phone>. The user
+  // still needs their own authorized Google Voice session and must verify
+  // the recipient and the office line before manually sending.
+  function voiceConversationHref(peerPhone) {
+    if (!/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(peerPhone) || peerPhone === "+14704853123") return null;
+    return "https://voice.google.com/u/0/messages?itemId=" + encodeURIComponent("t." + peerPhone);
+  }
+  function addReplyControls(entry, row, own, logReply) {
+    var href = voiceConversationHref(row.peerPhone);
+    if (!href) return;
+    var prepare = button("Reply in Google Voice");
+    prepare.setAttribute("aria-expanded", "false");
+    var panel = el("div");
+    panel.hidden = true;
+    entry.append(prepare, panel);
+    prepare.addEventListener("click", async function () {
+      if (!active || token !== own || prepare.disabled) return;
+      if (!panel.hidden) {
+        panel.replaceChildren();
+        panel.hidden = true;
+        prepare.setAttribute("aria-expanded", "false");
+        return;
+      }
+      prepare.disabled = true;
+      panel.hidden = false;
+      panel.replaceChildren(el("p", "Checking private message access…", "muted"));
+      try {
+        // The server checks the current active employee, not the cached role.
+        // No message contents are requested by this access-only call.
+        var gate = await fetchJson("?access=1");
+        if (!active || token !== own) return;
+        if (!gate.ok) {
+          var msg = responseError(gate.data, gate.status);
+          if (msg) panel.replaceChildren(el("p", msg, "empty"));
+          return;
+        }
+        if (!gate.data || gate.data.allowed !== true) {
+          panel.replaceChildren(el("p", "Could not confirm your current message access.", "empty"));
+          return;
+        }
+        var draft = el("textarea");
+        draft.rows = 4; draft.maxLength = 1600;
+        draft.placeholder = "Write a reply to this business contact (optional).";
+        var copy = button("Copy reply draft");
+        var hint = el("p", "", "muted");
+        hint.setAttribute("role", "status");
+        var open = el("a", "Open conversation in Google Voice", "btn btn-primary btn-sm");
+        open.href = href; open.target = "_blank"; open.rel = "noopener noreferrer";
+        open.referrerPolicy = "no-referrer";
+        var log = button("File verified sent reply");
+        copy.addEventListener("click", async function () {
+          if (!active || token !== own || panel.hidden) return;
+          var value = draft.value.trim();
+          if (!value) { hint.textContent = "Write your reply draft first."; return; }
+          try {
+            await navigator.clipboard.writeText(value);
+            if (active && token === own && !panel.hidden) hint.textContent = "Draft copied. Paste it in Google Voice and send there.";
+          } catch (_) {
+            if (!active || token !== own || panel.hidden) return;
+            draft.focus(); draft.select();
+            hint.textContent = "Copy the selected draft manually, then paste it in Google Voice.";
+          }
+        });
+        log.addEventListener("click", function () {
+          if (!active || token !== own || panel.hidden) return;
+          // Never infer that a draft was sent. Open the form without text,
+          // time or confirmation so staff must check the actual sent message.
+          logReply(row);
+        });
+        panel.replaceChildren(
+          el("p", "Draft only · " + row.peerPhone, "muted"),
+          el("p", "Sign in to your authorized Google Voice account. Confirm the contact and the DCA office line (470) 485-3123, then send directly in Voice. If the conversation does not open, search that number in Voice. DCA Pro cannot send or confirm delivery.", "hint"),
+          field("Reply draft (not sent or saved)", draft), copy, open, log, hint
+        );
+        prepare.setAttribute("aria-expanded", "true");
+      } catch (_) {
+        if (active && token === own) panel.replaceChildren(el("p", "Could not confirm access. Close and reopen the reply to retry.", "empty"));
+      } finally { prepare.disabled = false; }
+    });
+  }
+  async function load(results, nav, notice, logReply) {
     if (!active) return;
     var own = ++token;
     if (request) request.abort();
@@ -77,13 +158,14 @@
         text.style.whiteSpace = "pre-wrap";
         text.style.overflowWrap = "anywhere";
         entry.append(text);
+        addReplyControls(entry, row, own, logReply);
         results.append(entry);
       });
       var prev = button("Previous"), next = button("Next");
       prev.disabled = page <= 1;
       next.disabled = !result.data.hasMore;
-      prev.addEventListener("click", function () { page--; load(results, nav, notice); });
-      next.addEventListener("click", function () { page++; load(results, nav, notice); });
+      prev.addEventListener("click", function () { page--; load(results, nav, notice, logReply); });
+      next.addEventListener("click", function () { page++; load(results, nav, notice, logReply); });
       nav.append(prev, el("span", "Page " + page, "muted"), next);
     } catch (e) {
       if (token === own && active && e.name !== "AbortError") results.replaceChildren(el("p", "Unable to load messages. Refresh to retry.", "empty"));
@@ -104,7 +186,7 @@
     authLost = onUnauthorized;
     var root = host();
     root.append(el("p", "OFFICE · PRIVATE", "dash-kicker"), el("h1", "Business Messages"));
-    root.append(el("p", "Google Voice (470) 485-3123 · Manual log only. This does not sync Google Voice, read Gmail, send messages, or verify delivery. Owner and authorized Admin access only.", "muted"));
+    root.append(el("p", "Google Voice (470) 485-3123 · Manual log only. Draft a reply here, then open Google Voice and manually send it from your authorized account. This does not sync Google Voice, read Gmail, directly send messages, or verify delivery. Owner and authorized Admin access only.", "muted"));
     var link = el("a", "Open Google Voice", "btn btn-ghost btn-sm");
     link.href = "https://voice.google.com/";
     link.target = "_blank";
@@ -125,13 +207,23 @@
     var save = button("Save to private log", "submit"); save.className = "btn btn-primary";
     var notice = el("p", "", "muted"); notice.setAttribute("role", "status");
     form.append(save, notice); root.append(form);
+    function logReply(row) {
+      peer.value = row.peerPhone;
+      contact.value = row.contactLabel || "";
+      source.value = "voice_outbound";
+      time.value = ""; offset.value = "";
+      body.value = ""; confirm.checked = false;
+      notice.textContent = "Check the actual sent message in Google Voice, paste the text, enter the original time, then confirm and save. Nothing has been recorded or sent.";
+      form.scrollIntoView && form.scrollIntoView({block:"start", behavior:"smooth"});
+      body.focus && body.focus();
+    }
     var filter = el("form", null, "card"), filterPhone = el("input");
     filterPhone.type = "tel"; filterPhone.placeholder = "All business contacts";
     var search = button("Filter", "submit"), reset = button("Clear filter");
     filter.append(field("Filter by phone number", filterPhone), search, reset); root.append(filter);
     var results = el("div"), nav = el("div", null, "row-between"); root.append(results, nav);
-    filter.addEventListener("submit", function (e) { e.preventDefault(); phone = filterPhone.value.trim(); page = 1; load(results, nav, notice); });
-    reset.addEventListener("click", function () { filterPhone.value = ""; phone = ""; page = 1; load(results, nav, notice); });
+    filter.addEventListener("submit", function (e) { e.preventDefault(); phone = filterPhone.value.trim(); page = 1; load(results, nav, notice, logReply); });
+    reset.addEventListener("click", function () { filterPhone.value = ""; phone = ""; page = 1; load(results, nav, notice, logReply); });
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
       if (!active || save.disabled) return;
@@ -146,11 +238,11 @@
         if (!active || root.firstChild !== sessionRoot) return;
         if (!r.ok) { var error = responseError(r.data, r.status); if (error) notice.textContent = error; return; }
         notice.textContent = r.data.duplicate ? "This message was already logged." : "Saved manually. Nothing was sent.";
-        body.value = ""; confirm.checked = false; page = 1; load(results, nav, notice);
+        body.value = ""; confirm.checked = false; page = 1; load(results, nav, notice, logReply);
       } catch (_) { if (active && root.firstChild === sessionRoot) notice.textContent = "Save not confirmed. Retry the same entry; duplicates are prevented."; }
       finally { save.disabled = false; }
     });
-    load(results, nav, notice);
+    load(results, nav, notice, logReply);
   }
   // Never carry message text into another screen/session or cache it locally.
   window.DCAOfficeMessages = {render:render, clear:clear};
