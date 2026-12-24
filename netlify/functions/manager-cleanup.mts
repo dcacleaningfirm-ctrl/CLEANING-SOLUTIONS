@@ -1,10 +1,11 @@
 import type { Config } from "@netlify/functions";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import {
   campaignEvents,
   campaignRecipients,
   customers,
+  employees,
   intakeFailures,
   jobEvents,
   jobItems,
@@ -22,6 +23,18 @@ import {
 import { isOwner, readSessionCookie } from "../../lib/manager-session.js";
 
 const CONFIRMATION = "DELETE TEST DATA";
+class ProtectedPaymentHistory extends Error {}
+const CLOVER_HISTORY = ["clover", "clover_invoice", "clover_refund"];
+// Share the exact per-job lock taken by every card/manual collection and
+// refund reconciliation; never delete a durable replay reservation.
+async function lockTestJob(tx:any, jobId:number) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + jobId}))`);
+  const [processor] = await tx.select({id:payments.id}).from(payments)
+    .where(and(eq(payments.jobId,jobId),inArray(payments.provider,CLOVER_HISTORY))).limit(1);
+  const [reservation] = await tx.select({id:jobEvents.id}).from(jobEvents)
+    .where(and(eq(jobEvents.jobId,jobId),or(inArray(jobEvents.kind,["custom_charge_reservation","custom_charge_key"]),and(eq(jobEvents.kind,"job_payment_key"),sql`split_part(${jobEvents.message},':',5)='card'`)))).limit(1);
+  if(processor || reservation) throw new ProtectedPaymentHistory("This job contains Clover or payment-reservation history. Do not delete it or charge again; reconcile it first.");
+}
 const ALLOWED_TYPES = new Set(["lead", "job", "payment", "customer"]);
 
 function json(body: unknown, init: ResponseInit = {}) {
@@ -40,6 +53,7 @@ async function paidRevenueForJob(tx: any, jobId: number) {
 }
 
 async function clearJob(tx: any, jobId: number) {
+  await lockTestJob(tx, jobId);
   const [job] = await tx.select({ id: jobs.id, customerId: jobs.customerId }).from(jobs).where(eq(jobs.id, jobId)).limit(1);
   if (!job) return { found: false, paymentsDeleted: 0 };
 
@@ -101,6 +115,11 @@ async function clearPayment(tx: any, paymentId: number) {
     .limit(1);
   if (!payment) return { found: false };
 
+  await lockTestJob(tx,payment.jobId);
+  // Re-read after the lock rather than deleting stale information.
+  const [locked] = await tx.select({id:payments.id,provider:payments.provider}).from(payments).where(eq(payments.id,paymentId)).limit(1);
+  if(!locked) return {found:false};
+  if(CLOVER_HISTORY.includes(locked.provider)) throw new ProtectedPaymentHistory("Clover payment history cannot be deleted. Reconcile it instead.");
   await tx.delete(payments).where(eq(payments.id, paymentId));
   const remainingRevenue = await paidRevenueForJob(tx, payment.jobId);
   await tx
@@ -132,7 +151,7 @@ async function clearCustomer(tx: any, customerId: number) {
   for (const row of customerLeads) if (row.jobId) jobIds.add(row.jobId);
 
   let paymentsDeleted = 0;
-  for (const jobId of jobIds) {
+  for (const jobId of [...jobIds].sort((a,b)=>a-b)) {
     const result = await clearJob(tx, jobId);
     paymentsDeleted += result.paymentsDeleted || 0;
   }
@@ -172,6 +191,9 @@ export default async (req: Request) => {
   const session = await readSessionCookie(req);
   if (!session) return json({ error: "Sign in again" }, { status: 401 });
   if (!isOwner(session.role)) return json({ error: "Owner / Super Admin only" }, { status: 403 });
+  const [account]=await db.select({role:employees.role,active:employees.active,mustChangePin:employees.mustChangePin}).from(employees).where(eq(employees.id,session.employeeId)).limit(1);
+  if(!account?.active) return json({error:"Sign in again"},{status:401});
+  if(account.mustChangePin || !isOwner(account.role)) return json({error:"Owner / Super Admin only"},{status:403});
 
   if (req.method === "GET") {
     return json({
@@ -182,6 +204,7 @@ export default async (req: Request) => {
     });
   }
   if (req.method !== "DELETE") return json({ error: "Method not allowed" }, { status: 405 });
+  if(req.headers.get("origin")!==new URL(req.url).origin) return json({error:"Same-origin request required"},{status:403});
 
   let body: any;
   try {
@@ -210,6 +233,7 @@ export default async (req: Request) => {
     console.log(`owner cleanup: ${type} ${id} permanently removed by ${session.employeeId} (${session.name})`);
     return json({ ok: true, type, id, ...result });
   } catch (error) {
+    if(error instanceof ProtectedPaymentHistory) return json({error:error.message},{status:409});
     console.error("manager cleanup failed", { type, id, error });
     return json({ error: "Cleanup failed. Nothing else should be deleted until this record is reviewed." }, { status: 500 });
   }

@@ -1,8 +1,7 @@
-import { and, asc, eq, gt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, ne, or, sql } from "drizzle-orm";
 import { getStore } from "@netlify/blobs";
-import { confirmedInvoiceCharge } from "./invoice-payment-policy.js";
-import { recordInvoicePayment, recordInvoicePaymentFailure } from "./invoice-payment.js";
-import { confirmedRefundAmount } from "./clover-refund-policy.js";
+import { recordInvoicePayment } from "./invoice-payment.js";
+import { confirmedRefundAmount, pendingChargeEvidence } from "./clover-refund-policy.js";
 import { db } from "../db/index.js";
 import { campaignRecipients, marketingContacts, payments } from "../db/schema.js";
 
@@ -20,7 +19,8 @@ function baseUrl(environment: string) {
 export async function reconcileCloverRefundForPayment(
   paymentId: number,
   config: CloverRefundConfig,
-  suppliedChargeId?: string
+  suppliedChargeId?: string,
+  deferPublicAlert = false
 ) {
   const [payment] = await db
     .select({
@@ -43,7 +43,7 @@ export async function reconcileCloverRefundForPayment(
   const manual = payment.providerRef.startsWith("attempt:");
   const chargeId = manual ? String(suppliedChargeId||"").trim() : payment.providerRef;
   const externalReference = /(?:Reference|reference) ([A-Za-z0-9]+)$/.exec(payment.note||"")?.[1];
-  if(!/^[A-Za-z0-9_-]{6,100}$/.test(chargeId) || (manual && (!pending || !externalReference)))
+  if(!/^[A-Za-z0-9_-]{6,100}$/.test(chargeId) || (manual && !pending) || (pending && !externalReference))
     return {ok:false,reason:"not_clover_charge" as const,payment};
   if(suppliedChargeId&&!manual&&suppliedChargeId!==chargeId)
     return {ok:false,reason:"not_clover_charge" as const,payment};
@@ -75,31 +75,35 @@ export async function reconcileCloverRefundForPayment(
 
   const chargeStatus = String(charge?.status || "").toLowerCase();
   if (pending) {
-    // Provider id must be the actual returned charge id. Unknown network-only
-    // attempts remain locked for office lookup; never create a replacement charge.
-    if(charge?.id!==chargeId || charge.amount!==payment.amountCents || charge.currency!=="usd" || (manual && charge.external_reference_id!==externalReference))
-      return {ok:false,reason:"clover_lookup_failed" as const,payment};
-    const attempt={id:payment.id,jobId:payment.jobId,customerId:payment.customerId,amountCents:payment.amountCents,key:"reconcile-only",externalReference:externalReference || "verified-by-charge-id"};
-    if(confirmedInvoiceCharge({httpStatus:response.status,charge}, payment.amountCents)){
-      const recorded=await recordInvoicePayment(attempt,chargeId,{notify:payment.receivedBy==null});
-      // A refunded-after-capture charge will be reconciled in the next rotation.
-      return {ok:true,changed:false,confirmed:recorded,confirmedStaff:recorded&&payment.receivedBy!=null,paymentId:payment.id,jobId:payment.jobId,chargeId,chargeStatus,refundedCents:0,netPaidCents:payment.amountCents};
-    }
-    if(chargeStatus==="failed" && charge.paid===false && charge.captured===false){
-      await recordInvoicePaymentFailure(attempt,false);
-      return {ok:true,changed:false,paymentId:payment.id,jobId:payment.jobId,chargeId,chargeStatus,refundedCents:0,netPaidCents:0};
-    }
-    return {ok:false,reason:"clover_lookup_failed" as const,payment};
+    // Provider id, exact amount/currency and original external reference are
+    // mandatory; a failed, missing or ambiguous lookup never clears the lock.
+    const evidence = pendingChargeEvidence(charge,response.status,{chargeId,amountCents:payment.amountCents,externalReference});
+    if(evidence==="refunded_capture")
+      return {ok:false,reason:"refunded_pending_capture" as const,payment};
+    if(evidence!=="confirmed") return {ok:false,reason:"clover_lookup_failed" as const,payment};
+    const attempt={id:payment.id,jobId:payment.jobId,customerId:payment.customerId,amountCents:payment.amountCents,key:"reconcile-only",externalReference:externalReference!};
+    const recorded=await recordInvoicePayment(attempt,chargeId,{notify:payment.receivedBy==null&&!deferPublicAlert});
+    return {ok:true,changed:false,confirmed:recorded,confirmedStaff:recorded&&payment.receivedBy!=null,customerId:payment.customerId,amountCents:payment.amountCents,paymentId:payment.id,jobId:payment.jobId,chargeId,chargeStatus,refundedCents:0,netPaidCents:payment.amountCents};
   }
   const refundedCents = confirmedRefundAmount(charge, { chargeId: payment.providerRef, amountCents: payment.amountCents });
   if (refundedCents === null) return { ok: false, reason: "clover_lookup_failed" as const, payment };
   const refundRef = `refund:${payment.providerRef}`;
   return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + payment.jobId}))`);
-    const [existingRefund] = await tx.select({ id: payments.id, amountCents: payments.amountCents })
-      .from(payments).where(and(eq(payments.provider, "clover_refund"), eq(payments.providerRef, refundRef))).limit(1);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"clover-charge:" + payment.providerRef}))`);
+    const [capture] = await tx.select().from(payments).where(eq(payments.id,payment.id)).limit(1);
+    if (!capture || capture.status!=="paid" || capture.provider!=="clover" || capture.providerRef!==payment.providerRef ||
+        capture.jobId!==payment.jobId || capture.customerId!==payment.customerId || capture.amountCents!==payment.amountCents)
+      return {ok:false,reason:"clover_lookup_failed" as const,payment};
+    const [otherCapture] = await tx.select({id:payments.id}).from(payments)
+      .where(and(eq(payments.provider,"clover"),eq(payments.status,"paid"),eq(payments.providerRef,payment.providerRef),ne(payments.id,payment.id))).limit(1);
+    if(otherCapture) return {ok:false,reason:"clover_lookup_failed" as const,payment};
+    const refundRows = await tx.select({ id: payments.id, amountCents: payments.amountCents, jobId:payments.jobId, customerId:payments.customerId,status:payments.status })
+      .from(payments).where(and(eq(payments.provider, "clover_refund"), eq(payments.providerRef, refundRef))).limit(2);
+    if (refundRows.length>1) return {ok:false,reason:"clover_lookup_failed" as const,payment};
+    const [existingRefund]=refundRows;
     // Do not reverse an existing refund on stale or inconsistent provider data.
-    if (existingRefund && refundedCents < -existingRefund.amountCents) return { ok:false, reason:"clover_lookup_failed" as const, payment };
+    if (existingRefund && (existingRefund.status!=="paid" || existingRefund.jobId!==payment.jobId || existingRefund.customerId!==payment.customerId || existingRefund.amountCents>=0 || refundedCents < -existingRefund.amountCents)) return { ok:false, reason:"clover_lookup_failed" as const, payment };
     const changed = refundedCents > 0 && (!existingRefund || existingRefund.amountCents !== -refundedCents);
     if (changed) {
       const values = { amountCents: -refundedCents, status: "paid", method: "refund", reference: payment.providerRef,
@@ -122,26 +126,27 @@ export async function reconcileRecentCloverRefunds(
   config: CloverRefundConfig,
   limit = 75
 ) {
+  const started = Date.now();
   const store = getStore({ name:"clover-refund-cursor", consistency:"strong" });
   let cursor = Number(await store.get("last-payment-id") || "0");
   if (!Number.isSafeInteger(cursor) || cursor < 0) cursor=0;
   const batchLimit = Math.max(1, Math.min(8, limit));
   const query = (after:number) => db.select({id:payments.id}).from(payments).where(and(
-    or(and(eq(payments.provider,"clover"),eq(payments.status,"paid")),and(eq(payments.provider,"clover_invoice"),eq(payments.status,"unknown"),sql`${payments.providerRef} not like 'attempt:%'`)),sql`${payments.amountCents} > 0`,
+    or(and(eq(payments.provider,"clover"),eq(payments.status,"paid")),and(eq(payments.provider,"clover_invoice"),or(eq(payments.status,"unknown"),and(eq(payments.status,"processing"),sql`${payments.createdAt} < now() - interval '5 minutes'`)),sql`${payments.providerRef} not like 'attempt:%'`)),sql`${payments.amountCents} > 0`,
     sql`${payments.providerRef} is not null`,gt(payments.id,after))).orderBy(asc(payments.id)).limit(batchLimit);
   let rows = await query(cursor);
   if (!rows.length && cursor) {cursor=0;rows=await query(0);}
-  const started = Date.now();
   let checked=0,changed=0,failed=0,confirmed=0,confirmedStaff=0;
+  const confirmedAlerts: {jobId:number;chargeId:string;paymentId:number;staff:boolean;customerId:number;amountCents:number}[] = [];
   for (let i=0;i<rows.length;i+=3) {
     if (Date.now()-started>6000) break;
     const part=rows.slice(i,i+3);
     await Promise.all(part.map(async row=>{
       checked++;
       try {
-        const result=await reconcileCloverRefundForPayment(row.id,config);
+        const result=await reconcileCloverRefundForPayment(row.id,config,undefined,true);
         if(result.ok&&result.changed)changed++;
-        if(result.ok&&"confirmed" in result&&result.confirmed)confirmed++;
+        if(result.ok&&"confirmed" in result&&result.confirmed){confirmed++;confirmedAlerts.push({jobId:result.jobId,chargeId:result.chargeId,paymentId:result.paymentId,staff:result.confirmedStaff,customerId:result.customerId,amountCents:result.amountCents});}
         if(result.ok&&"confirmedStaff" in result&&result.confirmedStaff)confirmedStaff++;
         if(!result.ok)failed++;
       } catch {
@@ -152,5 +157,5 @@ export async function reconcileRecentCloverRefunds(
     cursor=part.at(-1)!.id;
   }
   await store.set("last-payment-id",String(cursor));
-  return {checked,changed,failed,confirmed,confirmedStaff,deferred:rows.length-checked};
+  return {checked,changed,failed,confirmed,confirmedStaff,confirmedAlerts,deferred:rows.length-checked};
 }

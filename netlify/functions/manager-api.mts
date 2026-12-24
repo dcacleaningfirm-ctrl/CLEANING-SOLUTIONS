@@ -1114,6 +1114,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
           id: payments.id,
           amountCents: payments.amountCents,
           providerRef: payments.providerRef,
+          status: payments.status,
           createdAt: payments.createdAt,
           description: jobs.notes,
           customerName: customers.name,
@@ -1186,7 +1187,12 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         return json({ error: "Start the charge again" }, { status: 400 });
       }
 
-      const fingerprint = createHash("sha256").update(JSON.stringify([customerEmail?.toLowerCase()||"",customerPhone||"",customerName.toLowerCase(),description,amountCents])).digest("hex");
+      // Ignore changes in letter case, spacing or phone punctuation: such edits
+      // do not establish distinct work. A genuinely new task needs a distinct
+      // work-order/date/reference in its description.
+      const normalizedPhone = (customerPhone || "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+      const normalize = (value:string) => value.trim().replace(/\s+/g," ").toLowerCase();
+      const fingerprint = createHash("sha256").update(JSON.stringify([normalize(customerEmail||""),normalizedPhone,normalize(customerName),normalize(description),amountCents])).digest("hex");
       const keyHash = createHash("sha256").update(idempotencyKey).digest("hex");
       const reserved = await db.transaction(async tx => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"custom-charge-key:" + keyHash}))`);
@@ -1203,14 +1209,19 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         const rememberKey=async(jobId:number)=>{await tx.insert(jobEvents).values({jobId,employeeId:account.id,kind:"custom_charge_key",message:keyMarker});};
         const [prior] = await tx.select({id:jobs.id,customerId:jobs.customerId,status:jobs.status}).from(jobs)
           .innerJoin(jobEvents,eq(jobEvents.jobId,jobs.id))
-          .where(and(eq(jobEvents.kind,"custom_charge_reservation"),eq(jobEvents.message,marker),ne(jobs.status,"cancelled")))
+          .where(and(eq(jobEvents.kind,"custom_charge_reservation"),eq(jobEvents.message,marker)))
           .orderBy(desc(jobs.createdAt)).limit(1);
         if (prior) {
           const [pending] = await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,prior.id),eq(payments.provider,"clover_invoice"),inArray(payments.status,["processing","unknown"]))).limit(1);
-          if (prior.status !== "completed" || pending) {await rememberKey(prior.id);return {id:prior.id,customerId:prior.customerId,reused:true};}
-          // Same amount/task shortly after confirmation must be checked before repeating.
-          const [recent] = await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,prior.id),eq(payments.status,"paid"),gte(payments.createdAt,new Date(Date.now()-30*60*1000)))).limit(1);
-          if (recent) {await rememberKey(prior.id);return {id:prior.id,customerId:prior.customerId,reused:true};}
+          const [confirmed] = await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,prior.id),eq(payments.status,"paid"),sql`${payments.amountCents}>0`)).limit(1);
+          if (pending || prior.status === "cancelled") return {error:`Task #${prior.id} needs office verification. Review the original charge before taking another payment.`};
+          // A confirmed collection remains protected forever, including after
+          // refund: elapsed time cannot prove a new service was authorized.
+          if (prior.status === "completed" || confirmed) return {error:`This task matches an existing charge on job #${prior.id}. Review its payment first. For genuinely separate work, include its distinct work-order or service date in the description.`};
+          // A clear decline or pre-reservation task can safely reuse its job;
+          // the shared invoice gate still refuses a concurrent unresolved card.
+          await rememberKey(prior.id);
+          return {id:prior.id,customerId:prior.customerId,reused:true};
         }
         let customer = null;
         if(customerEmail||customerPhone){
@@ -1239,7 +1250,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       if(!result.ok){
         // A clear decline can be retried against this same job. Uncertain
         // attempts retain the reservation and block another card collection.
-        return json({error:result.error,jobId},{status:result.status});
+        return json({error:result.error,jobId,retryableCardDecline:result.status===400},{status:result.status});
       }
       if(result.alreadyPaid) return json({ok:true,duplicate:true,chargeId:result.chargeId,jobId});
       queueOfficeRecordedPaymentAlert(context,jobId,result.chargeId || null);
@@ -1511,8 +1522,8 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         return json({ error: "Choose how the customer is paying" }, { status: 400 });
       }
 
-      const amountCents = Math.round(Number(body.amountCents));
-      if (!Number.isFinite(amountCents) || amountCents < 100 || amountCents > MAX_JOB_TOTAL_CENTS) {
+      const amountCents = Number(body.amountCents);
+      if (!Number.isSafeInteger(amountCents) || amountCents < 100 || amountCents > MAX_JOB_TOTAL_CENTS) {
         return json(
           { error: "Enter an amount from $1.00 to $50,000.00" },
           { status: 400 }
@@ -1522,80 +1533,126 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       const reference = (body.reference || "").trim().slice(0, 120) || null;
       const note = (body.note || "").trim().slice(0, 500) || null;
 
+      const idempotencyKey = (body.idempotencyKey || "").trim();
+      if (!/^[a-zA-Z0-9_-]{16,80}$/.test(idempotencyKey)) {
+        return json({error:"Restart the payment form before submitting."},{status:400});
+      }
+      // Never use a note or a fresh client key alone to establish a second
+      // physical payment. Reference identifies a genuinely separate payment.
+      const keyHash = createHash("sha256").update(idempotencyKey).digest("hex");
+      const normalizedReference = (reference || "").toLowerCase();
+      const operationIdentity = createHash("sha256").update(JSON.stringify([chosen,amountCents,normalizedReference])).digest("hex");
+      const operationFingerprint = createHash("sha256").update(JSON.stringify([operationIdentity,note,body.markPaidInFull===true])).digest("hex");
+      const attemptReferenceHash = createHash("sha256").update("manager-job:"+jobId+":"+idempotencyKey).digest("hex");
+      const isCard = methodSpec.collects === "clover";
+      const operationMarker = keyHash+":"+operationFingerprint+":"+operationIdentity+":"+attemptReferenceHash+":"+(isCard?"card":"manual");
+      const settings = isCard ? cloverSettings() : null;
+      const token = (body.token || "").trim();
+      if (settings && settings.missing.length) return json({error:"Card charging is not configured yet. Missing site environment variables: "+settings.missing.join(", ")},{status:503});
+      if (isCard && !token) return json({error:"Enter the card details"},{status:400});
+      // All staff card/manual reservations and refunds share the per-job lock.
+      // The immutable operation marker binds this key to its original details
+      // before any card collection; a manual payment and marker commit together.
+      const reserved = await db.transaction(async tx => {
+        // The globally scoped key lock is always acquired before the job
+        // lock, so a retry cannot move a payment operation to another job.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"job-payment-key:" + keyHash}))`);
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + jobId}))`);
+        const [job] = await tx.select().from(jobs).where(eq(jobs.id,jobId)).limit(1);
+        if (!job) return {error:"Job not found",status:404};
+        const [same] = await tx.select({jobId:jobEvents.jobId,message:jobEvents.message}).from(jobEvents)
+          .where(and(eq(jobEvents.kind,"job_payment_key"),sql`split_part(${jobEvents.message},':',1)=${keyHash}`)).limit(1);
+        if (same && (same.jobId!==jobId || same.message!==operationMarker)) return {error:"This payment key belongs to a different job or details. Review the original payment.",status:409};
+        // Manual key and receipt were created atomically. Retrying the same
+        // exact operation must never write another payment or send an alert.
+        if (same && !isCard) {
+          // Owner cleanup may have corrected this receipt since the original
+          // operation. The durable key remains blocked, not a claim of payment.
+          const [receipt] = await tx.select({id:payments.id}).from(payments)
+            .where(and(eq(payments.jobId,jobId),eq(payments.provider,"manual"),eq(payments.method,chosen),eq(payments.amountCents,amountCents),eq(payments.status,"paid"),
+              sql`coalesce(lower(trim(${payments.reference})), '')=${normalizedReference}`)).limit(1);
+          if (!receipt) return {error:"The previous payment operation was corrected. Review the ledger before recording anything else.",status:409};
+          return {duplicate:true};
+        }
+        if (job.status === "cancelled") return {error:"This job is cancelled. Verify payments with the office first.",status:409};
+        const [pending] = await tx.select({id:payments.id,reference:payments.reference}).from(payments)
+          .where(and(eq(payments.jobId,jobId),eq(payments.provider,"clover_invoice"),inArray(payments.status,["processing","unknown"]))).limit(1);
+        if (pending && (!same || !isCard || pending.reference!=="inv:"+attemptReferenceHash)) return {error:"A card payment is awaiting verification. Reconcile it before recording another payment on this job.",status:409};
+        // A different staff card operation may have committed its immutable
+        // marker but not yet reached invoice preparation. Do not interleave
+        // another tender until that operation has a verified ledger outcome.
+        const cardPreflights = await tx.select({message:jobEvents.message}).from(jobEvents)
+          .where(and(eq(jobEvents.jobId,jobId),eq(jobEvents.kind,"job_payment_key"),sql`split_part(${jobEvents.message},':',5)='card' and split_part(${jobEvents.message},':',1)<>${keyHash}`));
+        for(const prior of cardPreflights) {
+          const [attempt] = await tx.select({status:payments.status}).from(payments)
+            .where(and(eq(payments.jobId,jobId),eq(payments.reference,"inv:"+prior.message.split(":")[3]))).limit(1);
+          if (!attempt || !["paid","failed"].includes(attempt.status)) return {error:"A staff card operation is still awaiting verification. Resume the original form without refreshing. If it was closed, ask the owner to verify the original reservation before taking another payment. Do not charge or record again.",status:409};
+        }
+        // A fresh key (new tab/reload) does not prove another physical payment.
+        // A previous definite card decline is the only retryable same-identity
+        // operation. Its reference is kept in the marker, not a card token.
+        if (!same) {
+          const sameIdentity = await tx.select({message:jobEvents.message}).from(jobEvents)
+            .where(and(eq(jobEvents.jobId,jobId),eq(jobEvents.kind,"job_payment_key"),sql`split_part(${jobEvents.message},':',3)=${operationIdentity}`));
+          for(const prior of sameIdentity) {
+            if (!isCard) return {error:"A matching payment is already recorded. Verify the receipt; for a separate payment enter its distinct receipt or confirmation reference.",status:409};
+            const priorHash=prior.message.split(":")[3];
+            const [attempt] = await tx.select({status:payments.status}).from(payments)
+              .where(and(eq(payments.jobId,jobId),eq(payments.reference,"inv:"+priorHash))).limit(1);
+            if (attempt?.status!=="failed") return {error:"A matching card payment was already submitted. Verify the original payment before charging again.",status:409};
+          }
+        }
+        if (!isCard) {
+          const [priorManual]=await tx.select({id:payments.id}).from(payments)
+            .where(and(eq(payments.jobId,jobId),eq(payments.provider,"manual"),eq(payments.method,chosen),eq(payments.status,"paid"),
+              sql`coalesce(lower(trim(${payments.reference})), '')=${normalizedReference}`,
+              normalizedReference?undefined:eq(payments.amountCents,amountCents))).limit(1);
+          if (priorManual) return {error:"Matching receipt/reference already recorded. Verify it; use a distinct receipt reference for truly separate payments.",status:409};
+        }
+        const [paid] = await tx.select({value:sql<number>`cast(coalesce(sum(${payments.amountCents}),0) as int)`}).from(payments)
+          .where(and(eq(payments.jobId,jobId),eq(payments.status,"paid")));
+        const balance = Math.max(0, job.priceCents-Number(paid?.value||0));
+        if (!same && amountCents>balance) return {error:"The balance changed or is already paid. Refresh and review the amount before recording payment.",status:409};
+        if (!same) await tx.insert(jobEvents).values({jobId,employeeId:account.id,kind:"job_payment_key",message:operationMarker});
+        if (isCard) return {customerId:job.customerId};
+        await tx.insert(payments).values({jobId,customerId:job.customerId,amountCents,provider:"manual",providerRef:null,status:"paid",method:chosen,reference,note,receivedBy:account.id});
+        await tx.insert(jobEvents).values({jobId,employeeId:account.id,kind:"payment",message:`${account.name} collected ${money(amountCents)} by ${methodLabel(chosen).toLowerCase()}` + (reference ? ` (ref ${reference})` : "")});
+        if (body.markPaidInFull===true && balance===amountCents && job.status!=="completed") {
+          await tx.update(jobs).set({status:"completed",completedAt:new Date()}).where(eq(jobs.id,jobId));
+          await tx.insert(jobEvents).values({jobId,employeeId:account.id,kind:"status",message:`Status changed to completed by ${account.name} after payment in full`});
+        }
+        return {customerId:job.customerId,manual:true};
+      });
+      if ("error" in reserved) return json({error:reserved.error},{status:reserved.status});
+      if ("duplicate" in reserved) return json({...await loadJob(jobId),duplicate:true});
       let provider = "manual";
       let providerRef: string | null = null;
-
-      if (methodSpec.collects === "clover") {
-        const [invoicePending] = await db.select({ id: payments.id }).from(payments).where(and(eq(payments.jobId, jobId), eq(payments.provider, "clover_invoice"), inArray(payments.status, ["processing", "unknown"]))).limit(1);
-        if (invoicePending) return json({ error: "A customer invoice payment is awaiting Clover verification. Verify that payment before charging again." }, { status: 409 });
-        const settings = cloverSettings();
-        if (settings.missing.length) {
-          return json(
-            {
-              error:
-                "Card charging is not configured yet. Missing site environment variables: " +
-                settings.missing.join(", ")
-            },
-            { status: 503 }
-          );
-        }
-
-        const token = (body.token || "").trim();
-        const idempotencyKey = (body.idempotencyKey || "").trim();
-        if (!token) {
-          return json({ error: "Enter the card details" }, { status: 400 });
-        }
-        if (!/^[a-zA-Z0-9_-]{16,80}$/.test(idempotencyKey)) {
-          return json({ error: "Start the payment again" }, { status: 400 });
-        }
-
+      if (isCard && settings) {
         const result = await collectInvoiceBalance({
-          prepare: () => prepareInvoiceAttempt({ jobId, customerId: existing.customerId, token: "manager-job:" + jobId, clientKey: idempotencyKey, expectedCents: amountCents, requestedCents: amountCents, actorId: account.id }),
+          prepare: () => prepareInvoiceAttempt({ jobId, customerId: reserved.customerId, token: "manager-job:" + jobId, clientKey: idempotencyKey, expectedCents: amountCents, requestedCents: amountCents, actorId: account.id }),
           charge: async attempt => {
             const response = await fetch(settings.apiUrl + "/v1/charges", {method:"POST",signal:AbortSignal.timeout(12000),headers:{authorization:"Bearer "+settings.privateKey,"content-type":"application/json","idempotency-key":attempt.key,"x-forwarded-for":context.ip},
               body:JSON.stringify({amount:attempt.amountCents,currency:"usd",source:token,capture:true,ecomind:"moto",external_reference_id:attempt.externalReference,description:`DCA job #${jobId} - ${existing.serviceType}`.slice(0,200), metadata:{jobId:String(jobId),serviceType:existing.serviceType,collectedBy:account.name}})});
             return {httpStatus:response.status,charge:await response.json().catch(()=>({}))};
           }, recordPaid: (attempt,chargeId)=>recordInvoicePayment(attempt,chargeId,{notify:false}), recordFailure: recordInvoicePaymentFailure
         });
-        if (!result.ok) return json({error:result.error}, {status:result.status});
+        if (!result.ok) return json({error:result.error,retryableCardDecline:result.status===400}, {status:result.status});
         if (result.alreadyPaid) return json({...await loadJob(jobId),duplicate:true,chargeId:result.chargeId});
         provider = "clover";
         providerRef = result.chargeId || null;
-      } else {
-        const saved=await db.transaction(async tx=>{
-          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + jobId}))`);
-          const [pending]=await tx.select({id:payments.id}).from(payments).where(and(eq(payments.jobId,jobId),eq(payments.provider,"clover_invoice"),inArray(payments.status,["processing","unknown"]))).limit(1);
-          if(pending)return false;
-          await tx.insert(payments).values({jobId,customerId:existing.customerId,amountCents,provider,providerRef,status:"paid",method:chosen,reference,note,receivedBy:account.id});
-          await tx.insert(jobEvents).values({jobId,employeeId:account.id,kind:"payment",message:`${account.name} collected ${money(amountCents)} by ${methodLabel(chosen).toLowerCase()}` + (reference ? ` (ref ${reference})` : "")});
-          return true;
-        });
-        if(!saved)return json({error:"A card payment is awaiting verification. Reconcile it before recording another payment on this job."},{status:409});
-      }
-
-      const collected = await collectedForJob(jobId);
-      const balanceCents = Math.max(0, existing.priceCents - collected);
-
-      // Paying the job off is normally the last thing that happens on a visit,
-      // so the office can close it out in the same step instead of coming back
-      // to the drawer for a second click.
-      if (
-        body.markPaidInFull === true &&
-        balanceCents === 0 &&
-        existing.status !== "completed" &&
-        existing.status !== "cancelled"
-      ) {
-        await db
-          .update(jobs)
-          .set({ status: "completed", completedAt: new Date() })
-          .where(eq(jobs.id, jobId));
-        await db.insert(jobEvents).values({
-          jobId,
-          employeeId: account.id,
-          kind: "status",
-          message: `Status changed to completed by ${account.name} after payment in full`
+        // Completion and its event must also use a fresh job and the shared
+        // lock, instead of marking a cancelled/edited job from stale state.
+        if (body.markPaidInFull===true) await db.transaction(async tx=>{
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:"+jobId}))`);
+          const [job]=await tx.select().from(jobs).where(eq(jobs.id,jobId)).limit(1);
+          if (!job || job.status==="cancelled" || job.status==="completed") return;
+          const [paid]=await tx.select({value:sql<number>`cast(coalesce(sum(${payments.amountCents}),0) as int)`}).from(payments).where(and(eq(payments.jobId,jobId),eq(payments.status,"paid")));
+          if (Number(paid?.value||0)<job.priceCents) return;
+          await tx.update(jobs).set({status:"completed",completedAt:new Date()}).where(and(eq(jobs.id,jobId),ne(jobs.status,"cancelled"),ne(jobs.status,"completed")));
+          await tx.insert(jobEvents).values({jobId,employeeId:account.id,kind:"status",message:`Status changed to completed by ${account.name} after payment in full`});
         });
       }
+      const balanceCents = Math.max(0,((await db.select({price:jobs.priceCents}).from(jobs).where(eq(jobs.id,jobId)).limit(1))[0]?.price ?? existing.priceCents) - await collectedForJob(jobId));
 
       // A receipt is offered on the same request so the customer gets it while
       // the crew member is still standing there.

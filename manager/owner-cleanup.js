@@ -260,7 +260,7 @@
             sync.setAttribute("data-needs-charge",String(payment.providerRef).startsWith("attempt:")?"yes":"no");
             actions.appendChild(sync);
           }
-          if (!pending) actions.appendChild(recordActionButton("Delete false payment", "payment", payment.id));
+          if (!["clover","clover_invoice","clover_refund"].includes(payment.provider)) actions.appendChild(recordActionButton("Delete false payment", "payment", payment.id));
           row.appendChild(actions);
           wrap.appendChild(row);
         });

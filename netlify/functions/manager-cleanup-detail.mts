@@ -1,7 +1,7 @@
 import type { Config } from "@netlify/functions";
 import { asc, eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { jobs, payments } from "../../db/schema.js";
+import { employees, jobs, payments } from "../../db/schema.js";
 import { isOwner, readSessionCookie } from "../../lib/manager-session.js";
 
 function json(body: unknown, init: ResponseInit = {}) {
@@ -20,6 +20,9 @@ export default async (req: Request) => {
   const session = await readSessionCookie(req);
   if (!session) return json({ error: "Sign in again" }, { status: 401 });
   if (!isOwner(session.role)) return json({ error: "Owner / Super Admin only" }, { status: 403 });
+  const [account]=await db.select({role:employees.role,active:employees.active,mustChangePin:employees.mustChangePin}).from(employees).where(eq(employees.id,session.employeeId)).limit(1);
+  if(!account?.active) return json({error:"Sign in again"},{status:401});
+  if(account.mustChangePin || !isOwner(account.role)) return json({error:"Owner / Super Admin only"},{status:403});
 
   const url = new URL(req.url);
   const jobId = Number(url.searchParams.get("jobId"));

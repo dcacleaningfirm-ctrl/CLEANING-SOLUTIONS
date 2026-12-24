@@ -4,6 +4,7 @@
   var cache = null;
   var loading = false;
   var loadedAt = 0;
+  var sessionGeneration = 0;
   var money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
   function esc(value) {
@@ -51,7 +52,7 @@
     var confirmed = weekly.reduce(function(sum,row){return sum+Number(row.confirmedCapturePaid || 0);},0);
     panel.innerHTML =
       '<div class="card"><h2>This week: ' + paid + ' of 17 completed this week & recorded paid jobs</h2>' +
-      '<p>Week starts Monday, Atlanta time. Recorded totals are provisional; refunds reduce balances. Strictly confirmed capture subset: ' + confirmed + '. Legacy/manual payment verification, call coverage, ad spend and cost per acquisition are incomplete.</p>' +
+      '<p>Week starts Monday, Atlanta time. Recorded totals are provisional; refunds reduce balances, conflicting receipt identities are excluded. Strictly confirmed capture subset: ' + confirmed + '. Legacy/manual payment verification, call coverage, ad spend and cost per acquisition are incomplete.</p>' +
       '<table><thead><tr><th>Source</th><th>Booking requests</th><th>Booked</th><th>Deposit covered (recorded)</th><th>Completed paid (recorded)</th><th>Confirmed capture subset</th></tr></thead><tbody>' +
       weekly.map(function (row) { return '<tr><td>' + esc(row.key) + '</td><td>' + Number(row.requests) +
         '</td><td>' + Number(row.bookings || 0) + '</td><td>' + Number(row.deposits) + '</td><td>' + Number(row.completedPaid) + '</td><td>' + Number(row.confirmedCapturePaid || 0) + '</td></tr>'; }).join('') +
@@ -73,6 +74,7 @@
     }
     if (loading) return;
     loading = true;
+    var generation = sessionGeneration;
     fetch("/api/source-performance", { credentials: "same-origin" })
       .then(function (response) {
         if (response.status === 401 || response.status === 403) return null;
@@ -82,16 +84,16 @@
         });
       })
       .then(function (data) {
-        if (!data) return;
+        if (!data || generation !== sessionGeneration || (app && app.hidden) || !host.isConnected) return;
         cache = data;
         loadedAt = Date.now();
         paint(data);
       })
       .catch(function (error) {
         if (window.console && window.console.error) window.console.error("source performance", error);
-        if (host && !document.getElementById("source-performance-panel")) { var errorPanel=document.createElement("div"); errorPanel.id="source-performance-panel"; errorPanel.className="card"; errorPanel.textContent="Source performance unavailable. Try refreshing; do not interpret as zero jobs."; host.appendChild(errorPanel); }
+        if (generation === sessionGeneration && host.isConnected && (!app || !app.hidden) && !document.getElementById("source-performance-panel")) { var errorPanel=document.createElement("div"); errorPanel.id="source-performance-panel"; errorPanel.className="card"; errorPanel.textContent="Source performance unavailable. Try refreshing; do not interpret as zero jobs."; host.appendChild(errorPanel); }
       })
-      .finally(function () { loading = false; });
+      .finally(function () { if (generation === sessionGeneration) loading = false; });
   }
 
   var dashboard = document.getElementById("view-dashboard");
@@ -105,7 +107,7 @@
   });
   var app = document.getElementById("app");
   if (app && typeof MutationObserver === "function") {
-    new MutationObserver(function () { if (app.hidden) { cache = null; loadedAt = 0; } })
+    new MutationObserver(function () { if (app.hidden) { cache = null; loadedAt = 0; sessionGeneration++; loading = false; } })
       .observe(app, { attributes: true, attributeFilter: ["hidden"] });
   }
   setTimeout(load, 250);

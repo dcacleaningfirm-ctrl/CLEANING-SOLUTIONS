@@ -120,6 +120,7 @@
     { view: "dashboard", permission: "dashboard" },
     { view: "book", permission: "book" },
     { view: "leads", permission: "leads" },
+    { view: "messages", permission: "business_messages" },
     { view: "jobs", permission: "jobs" },
     { view: "maps", permission: "jobs" },
     { view: "customers", permission: "customers" },
@@ -538,6 +539,7 @@
 
   // ---------- login ----------
   function showLogin() {
+    if (window.DCAOfficeMessages) window.DCAOfficeMessages.clear();
     document.getElementById("app").hidden = true;
     document.getElementById("login").hidden = false;
     // Nothing from the last session stays on screen behind the login card: the
@@ -636,6 +638,10 @@
     document.querySelectorAll(".view").forEach(function (v) {
       v.classList.toggle("active", v.id === "view-" + name);
     });
+    if (name !== "messages" && window.DCAOfficeMessages) window.DCAOfficeMessages.clear();
+    if (name === "messages" && window.DCAOfficeMessages) {
+      window.DCAOfficeMessages.render(hasPerm("business_messages") && Boolean(state.me && !state.me.mustChangePin), showLogin);
+    }
     if (name === "dashboard") renderDashboard();
     if (name === "book") renderBook();
     if (name === "leads") renderLeads();
@@ -5479,7 +5485,7 @@
             '<label class="field"><span>Phone</span><input id="charge-phone" type="tel" autocomplete="tel" placeholder="Optional" /></label>' +
             '<label class="field"><span>Amount</span><div class="money-input"><span>$</span>' +
             '<input id="charge-amount" required type="number" min="1" max="10000" step="0.01" inputmode="decimal" placeholder="0.00" /></div></label></div>' +
-            '<label class="field"><span>Task description</span><textarea id="charge-description" required maxlength="500" placeholder="Describe the work being charged"></textarea></label>' +
+            '<label class="field"><span>Task description</span><textarea id="charge-description" required maxlength="500" placeholder="Describe the work and work-order or service date"></textarea></label><p class="hint">For genuinely separate repeat work, enter its distinct work order or service date. Never charge again while an earlier payment is awaiting verification.</p>' +
             '<div class="card-fields"><label><span>Card number</span><div class="clover-field" id="card-number"></div></label>' +
             '<label><span>Expiration</span><div class="clover-field" id="card-date"></div></label>' +
             '<label><span>Security code</span><div class="clover-field" id="card-cvv"></div></label>' +
@@ -5497,7 +5503,7 @@
         host.innerHTML =
           '<div class="charge-layout"><div class="card charge-panel">' + sandboxNotice + setup +
           '</div><div><div class="row-between charge-history-heading"><div><p class="eyebrow">Payment history</p>' +
-          '<h2>Recent custom charges</h2></div><span class="pill completed">Paid</span></div>' +
+          '<h2>Recent custom charges</h2></div></div>' +
           renderChargeHistory(d.charges) + "</div></div>";
 
         if (d.enabled) initChargeForm(d);
@@ -5539,7 +5545,7 @@
       return '<article class="charge-record"><div class="charge-record-main"><strong>' + esc(charge.customerName) +
         '</strong><span>' + esc(charge.description) + '</span><small>' + esc(contact || "No contact details") +
         '</small></div><div class="charge-record-meta"><strong>' + fmtMoney(charge.amountCents) +
-        '</strong><span>' + fmtDate(charge.createdAt) + "</span></div></article>";
+        '</strong><span>' + esc(charge.status === "paid" ? "Paid" : charge.status === "processing" || charge.status === "unknown" ? "Needs verification" : charge.status === "failed" ? "Declined" : charge.status || "Unconfirmed") + " · " + fmtDate(charge.createdAt) + "</span></div></article>";
     }).join("") + "</div>";
   }
 
@@ -5629,6 +5635,13 @@
     }
   }
 
+  function paymentAttemptKey() {
+    var key = window.crypto && window.crypto.randomUUID
+      ? window.crypto.randomUUID()
+      : String(Date.now()) + "_" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    return key.replace(/-/g, "_");
+  }
+
   function submitCustomCharge(event) {
     event.preventDefault();
     var error = document.getElementById("charge-error");
@@ -5643,13 +5656,13 @@
       return;
     }
 
+    var form = document.getElementById("custom-charge-form");
+    if (!form.dataset.paymentAttemptKey) form.dataset.paymentAttemptKey = paymentAttemptKey();
+    var idempotencyKey = form.dataset.paymentAttemptKey;
     state.chargeClover.createToken()
       .then(function (result) {
         if (!result || !result.token) throw new Error(cloverError(result));
         button.textContent = "Processing charge…";
-        var idempotencyKey = window.crypto && window.crypto.randomUUID
-          ? window.crypto.randomUUID()
-          : String(Date.now()) + "_" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
         return api("custom-charges", {
           method: "POST",
           body: {
@@ -5659,15 +5672,20 @@
             customerPhone: document.getElementById("charge-phone").value,
             description: document.getElementById("charge-description").value,
             amountCents: amountCents,
-            idempotencyKey: idempotencyKey.replace(/-/g, "_")
+            idempotencyKey: idempotencyKey
           }
         });
       })
-      .then(function () {
-        toast("Custom charge collected successfully.");
+      .then(function (data) {
+        toast(data.duplicate ? "Original payment already recorded. No new charge." : "Custom charge collected successfully.");
         renderCharges();
       })
-      .catch(function (e) { showChargeError(e.message || "The charge could not be completed"); });
+      .catch(function (e) {
+        // Only a definite provider decline permits a new attempt key. A
+        // network/unknown result keeps the original operation identity.
+        if (e.data && e.data.retryableCardDecline === true) delete form.dataset.paymentAttemptKey;
+        showChargeError(e.message || "The charge could not be completed");
+      });
   }
 
   function renderCrew() {
@@ -7660,7 +7678,7 @@
       '<input id="pay-amount" type="number" min="1" step="0.01" inputmode="decimal" value="' +
       esc(p.amount || (data.balanceCents ? (data.balanceCents / 100).toFixed(2) : "")) + '" /></div></label>' +
       '<label class="field"><span>Reference' + (isCard ? " (optional)" : "") + "</span>" +
-      '<input id="pay-reference" maxlength="120" placeholder="Check number, confirmation code…" value="' +
+      '<input id="pay-reference" maxlength="120" placeholder="Check number, receipt or confirmation code…" value="' +
       esc(p.reference || "") + '" /></label>' +
       '<label class="field"><span>Note</span><input id="pay-note" maxlength="500" placeholder="Anything worth recording" value="' +
       esc(p.note || "") + '" /></label>' +
@@ -7832,9 +7850,11 @@
       return;
     }
 
+    if (!p.paymentAttemptKey) p.paymentAttemptKey = paymentAttemptKey();
     var body = {
       method: p.method,
       amountCents: amountCents,
+      idempotencyKey: p.paymentAttemptKey,
       reference: p.reference || "",
       note: p.note || "",
       markPaidInFull: document.getElementById("pay-complete").checked,
@@ -7853,11 +7873,7 @@
       }
       prepared = p.clover.createToken().then(function (result) {
         if (!result || !result.token) throw new Error(cloverError(result));
-        var key = window.crypto && window.crypto.randomUUID
-          ? window.crypto.randomUUID()
-          : String(Date.now()) + "_" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
         body.token = result.token;
-        body.idempotencyKey = key.replace(/-/g, "_");
         return body;
       });
     } else {
@@ -7873,13 +7889,14 @@
         renderDrawer(data);
         var failed = describeSends(data.receipt);
         toast(
-          fmtMoney(amountCents) + " recorded — balance " + fmtMoney(data.balanceCents) +
+          (data.duplicate ? "Original payment already recorded — balance " : fmtMoney(amountCents) + " recorded — balance ") + fmtMoney(data.balanceCents) +
           (failed ? ". Receipt not sent — " + failed : (data.receipt || []).length ? ". Receipt sent." : "")
         );
         var active = document.querySelector(".tab.active");
         if (active) switchView(active.dataset.view);
       })
       .catch(function (e) {
+        if (e.data && e.data.retryableCardDecline === true) delete p.paymentAttemptKey;
         payError(e.message || "The payment could not be taken");
       });
   }

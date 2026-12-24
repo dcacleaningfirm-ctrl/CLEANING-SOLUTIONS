@@ -74,16 +74,26 @@ export async function recordInvoicePayment(attempt: InvoiceAttempt, chargeId: st
   const recorded = await db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + attempt.jobId}))`);
     const [existing] = await tx.select().from(payments).where(eq(payments.id, attempt.id)).limit(1);
-    if (existing?.status === "paid") return false;
-    if (!existing || existing.jobId !== attempt.jobId) throw Error("Payment reservation unavailable");
+    if (!existing || existing.jobId !== attempt.jobId || existing.customerId !== attempt.customerId ||
+        existing.amountCents !== attempt.amountCents) throw Error("Payment reservation unavailable");
+    if (existing.status === "paid") {
+      if (existing.provider === "clover" && existing.providerRef === chargeId) return false;
+      throw Error("Conflicting payment reservation; verification required");
+    }
+    if (existing.provider !== "clover_invoice" || !["processing","unknown"].includes(existing.status) ||
+        !existing.providerRef || (!existing.providerRef.startsWith("attempt:") && existing.providerRef !== chargeId) ||
+        /(?:Reference|reference) ([A-Za-z0-9]+)$/.exec(existing.note || "")?.[1] !== attempt.externalReference)
+      throw Error("Payment reservation no longer matches; verification required");
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"clover-charge:" + chargeId}))`);
     const [duplicate] = await tx.select({ id: payments.id }).from(payments).where(and(eq(payments.providerRef, chargeId),ne(payments.id,attempt.id))).limit(1);
     if (duplicate && duplicate.id !== attempt.id) {
-      await tx.update(payments).set({ status: "duplicate", note: "Charge already recorded in payment #" + duplicate.id }).where(eq(payments.id, attempt.id));
-      return false;
+      // The other payment is not evidence this reservation was collected.
+      // Throw (transaction rolls back); the caller leaves this reservation
+      // pending/unknown, with no payment event and no new collection permitted.
+      throw Error("Clover charge belongs to another payment; verification required");
     }
     await tx.update(payments).set({ status: "paid", provider: "clover", providerRef: chargeId,
-      note: "Customer paid invoice balance through the secure Clover payment link. Reference " + attempt.externalReference }).where(eq(payments.id, attempt.id));
+      note: (existing.receivedBy != null ? "Staff card payment verified through Clover. Reference " : "Customer paid invoice balance through the secure Clover payment link. Reference ") + attempt.externalReference }).where(eq(payments.id, attempt.id));
     await tx.insert(jobEvents).values({ jobId: attempt.jobId, kind: "payment", message: `Invoice payment of $${(attempt.amountCents/100).toFixed(2)} received through Clover. Charge ${chargeId}.` });
     // Custom tasks are created solely to reserve a payment, not as booked
     // appointments. Complete one only after a verified full collection.
@@ -104,9 +114,12 @@ export async function recordInvoicePayment(attempt: InvoiceAttempt, chargeId: st
   return Boolean(recorded);
 }
 export async function recordInvoicePaymentFailure(attempt: InvoiceAttempt, uncertain: boolean, chargeId?: string) {
-  await db.update(payments).set({ status: uncertain ? "unknown" : "failed", ...(uncertain && typeof chargeId === "string" && chargeId.length > 0 && chargeId.length <= 300 ? { providerRef: chargeId } : {}),
+  await db.update(payments).set({ status: uncertain ? "unknown" : "failed", ...(uncertain && typeof chargeId === "string" && /^[A-Za-z0-9_-]{6,100}$/.test(chargeId) ? {
+      providerRef: sql`case when ${payments.providerRef} like 'attempt:%' then ${chargeId} else ${payments.providerRef} end`
+    } : {}),
     note: uncertain ? "Invoice card payment outcome needs Clover verification. Do not collect again. Reference " + attempt.externalReference : "Invoice card payment declined; no paid balance recorded. Reference " + attempt.externalReference })
-    .where(and(eq(payments.id, attempt.id), eq(payments.provider, "clover_invoice"), inArray(payments.status, ["processing", "unknown"])));
+    .where(and(eq(payments.id, attempt.id), eq(payments.jobId,attempt.jobId), eq(payments.customerId,attempt.customerId), eq(payments.amountCents,attempt.amountCents),
+      eq(payments.provider, "clover_invoice"), inArray(payments.status, uncertain ? ["processing", "unknown"] : ["processing"])));
 }
 
 export function paymentDue(total: number, paid: number, purpose: "invoice" | "deposit") {

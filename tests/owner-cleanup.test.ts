@@ -33,3 +33,14 @@ test("owner cleanup control loads on every manager view", async () => {
   assert.match(client, /Delete test \/ false data/);
   assert.match(client, /Deleting a PAYMENT RECORD does NOT refund a real Clover charge/);
 });
+
+test("cleanup guards Clover capture, refunds and uncertain attempts under shared job lock",async()=>{
+  const api=await text("netlify/functions/manager-cleanup.mts");
+  assert.match(api,/CLOVER_HISTORY.*"clover".*"clover_invoice".*"clover_refund"/);
+  assert.match(api,/pg_advisory_xact_lock\(hashtext\(\$\{"invoice-payment:" \+ jobId\}\)\)/);
+  assert.match(api,/custom_charge_reservation","custom_charge_key"/);
+  assert.ok(api.includes("async function clearJob(tx: any, jobId: number) {\n  await lockTestJob(tx, jobId)"));
+  assert.match(api,/await lockTestJob\(tx,payment.jobId\)/);
+  assert.match(api,/if\(error instanceof ProtectedPaymentHistory\).*status:409/);
+  assert.match(api,/account.mustChangePin \|\| !isOwner\(account.role\)/);
+});
