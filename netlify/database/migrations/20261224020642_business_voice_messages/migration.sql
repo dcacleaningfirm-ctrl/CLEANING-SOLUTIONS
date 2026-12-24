@@ -3,6 +3,8 @@ CREATE TABLE "business_voice_messages" (
 	"peer_phone" text NOT NULL,
 	"contact_label" text,
 	"source" text NOT NULL,
+	"referral_source" text DEFAULT 'unknown' NOT NULL,
+	"referral_evidence" text,
 	"body" text NOT NULL,
 	"occurred_at" timestamp with time zone NOT NULL,
 	"recorded_by" integer NOT NULL,

@@ -5,20 +5,24 @@ import { can, type SessionPayload } from "./manager-session.ts";
 
 export const MESSAGE_SOURCES = ["voice_inbound", "forwarded_inbound", "voice_outbound"] as const;
 export type MessageSource = typeof MESSAGE_SOURCES[number];
+export const REFERRAL_SOURCES = ["unknown", "city_wide", "google_business", "bbb_google_ads", "google_ads", "meta", "erick", "website", "customer_referral", "other"] as const;
+export const REFERRAL_EVIDENCE = ["contact_stated", "vendor_record", "campaign_record"] as const;
+export type ReferralSource = typeof REFERRAL_SOURCES[number];
+export type ReferralEvidence = typeof REFERRAL_EVIDENCE[number];
 const MAX_BODY = 2000;
 const PAGE_SIZE = 50;
 const SECURITY_TEXT = /\b(?:otp|one[- ]time(?: password| code| pin| passcode)?|two[- ]factor|2fa|mfa|verification\s+code|verify\s+your\s+(?:account|identity)|(?:login|log[- ]in|sign[- ]in|security|authentication|password[- ]reset|access|recovery)\s+(?:code|pin|passcode|password)|(?:code|passcode|pin)\s+(?:to|for)\s+(?:log[- ]?in|sign[- ]?in|verify|reset|authenticate)|do not share (?:this|your|the) code|password is|credit card number|debit card number|bank account number|social security number)\b/i;
 
 export type MessageInput = {
   id: string; peerPhone: string; contactLabel: string | null;
-  source: MessageSource; body: string; occurredAt: Date;
+  source: MessageSource; referralSource: ReferralSource; referralEvidence: ReferralEvidence | null; body: string; occurredAt: Date;
 };
 export type RecordedMessage = MessageInput & { recordedBy: number; recordedAt: Date };
 type Account = { id: number; role: string; active: boolean; mustChangePin: boolean | null };
 export interface BusinessMessageDependencies {
   session(req: Request): Promise<SessionPayload | null>;
   account(employeeId: number): Promise<Account | undefined>;
-  list(query: { peerPhone: string | undefined; offset: number; limit: number }): Promise<RecordedMessage[]>;
+  list(query: { peerPhone: string | undefined; source?: MessageSource; referralSource?: ReferralSource; offset: number; limit: number }): Promise<RecordedMessage[]>;
   insert(row: MessageInput & { recordedBy: number }): Promise<boolean>;
   now?: () => Date;
 }
@@ -52,6 +56,19 @@ export function readBusinessMessage(value: unknown, now = new Date()): MessageIn
   }
   if (!MESSAGE_SOURCES.includes(row.source as MessageSource)) throw new Error("Choose the evidence for this message.");
   const source = row.source as MessageSource;
+  // Acquisition/referral is separately attested. A verified Google Voice
+  // message or the shared office number proves neither referral nor ad click.
+  const referralSource = row.referralSource === undefined ? "unknown" : row.referralSource as ReferralSource;
+  if (!REFERRAL_SOURCES.includes(referralSource)) throw new Error("Choose a valid referral source.");
+  let referralEvidence: ReferralEvidence | null = null;
+  if (referralSource !== "unknown") {
+    if (row.referralConfirmed !== true || !REFERRAL_EVIDENCE.includes(row.referralEvidence as ReferralEvidence)) {
+      throw new Error("Confirm the referral evidence or select Unknown.");
+    }
+    referralEvidence = row.referralEvidence as ReferralEvidence;
+  } else if (row.referralEvidence || row.referralConfirmed === true) {
+    throw new Error("Unknown referral has no confirmed evidence.");
+  }
   const when = text(row.occurredAt, 40);
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/.test(when)) throw new Error("Enter the original message date and time.");
   const time = Date.parse(when);
@@ -63,7 +80,7 @@ export function readBusinessMessage(value: unknown, now = new Date()): MessageIn
   const occurredAt = new Date(Math.floor(time / 60_000) * 60_000);
   const direction = source === "voice_outbound" ? "outbound" : "inbound";
   const id = createHash("sha256").update(JSON.stringify([peerPhone, occurredAt.toISOString(), direction, body])).digest("hex");
-  return { id, peerPhone, contactLabel: contactLabel || null, source, body, occurredAt };
+  return { id, peerPhone, contactLabel: contactLabel || null, source, referralSource, referralEvidence, body, occurredAt };
 }
 
 function json(data: unknown, status = 200): Response {
@@ -93,7 +110,11 @@ export async function handleBusinessMessages(req: Request, deps: BusinessMessage
       } catch {
         return json({ error: "Enter a valid phone number for the filter." }, 400);
       }
-      const rows = await deps.list({ peerPhone, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE + 1 });
+      const source = url.searchParams.get("source") || undefined;
+      const referralSource = url.searchParams.get("referral") || undefined;
+      if (source && !MESSAGE_SOURCES.includes(source as MessageSource)) return json({ error: "Invalid transport filter." }, 400);
+      if (referralSource && !REFERRAL_SOURCES.includes(referralSource as ReferralSource)) return json({ error: "Invalid referral filter." }, 400);
+      const rows = await deps.list({ peerPhone, source:source as MessageSource | undefined, referralSource:referralSource as ReferralSource | undefined, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE + 1 });
       return json({ messages: rows.slice(0, PAGE_SIZE), page, hasMore: rows.length > PAGE_SIZE && page < 1000 });
     }
     if (req.method === "POST") {

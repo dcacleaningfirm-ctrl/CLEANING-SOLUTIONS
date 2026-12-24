@@ -12,7 +12,7 @@ function harness(role = "owner") {
   const deps: BusinessMessageDependencies = {
     session: async () => signedIn ? { employeeId: 17, name:"Sample", role:"owner", exp:9999999999 } : null,
     account: async () => account,
-    list: async ({ peerPhone, offset, limit }) => { reads++; return [...rows.values()].filter(r=>!peerPhone || peerPhone===r.peerPhone).slice(offset,offset+limit); },
+    list: async ({ peerPhone, source, referralSource, offset, limit }) => { reads++; return [...rows.values()].filter(r=>(!peerPhone || peerPhone===r.peerPhone) && (!source || source===r.source) && (!referralSource || referralSource===r.referralSource)).slice(offset,offset+limit); },
     insert: async row => {
       writes++;
       if (rows.has(row.id)) return false;
@@ -86,6 +86,30 @@ test("rejects unconfirmed private content, short codes, known security messages,
   assert.equal((await h.req("GET",undefined,undefined,"?page=0")).status,400);
   assert.deepEqual(h.counters(),[0,0]);
 });
+test("transport and independently confirmed referral are separate; unknown defaults and duplicate cannot overwrite evidence", async () => {
+  const h = harness("admin");
+  assert.equal((await h.req("POST",sample)).status,201);
+  for (const patch of [
+    {referralSource:"city_wide"}, {referralSource:"meta",referralEvidence:"campaign_record"}, 
+    {referralSource:"website",referralEvidence:"guess",referralConfirmed:true},
+    {referralSource:"unknown", referralEvidence:"contact_stated",referralConfirmed:true},
+    {referralSource:"bogus", referralEvidence:"contact_stated",referralConfirmed:true}
+  ]) assert.equal((await h.req("POST",{...sample,...patch})).status,400);
+  const confirmed = {...sample,body:"Synthetic vendor work enquiry",referralSource:"city_wide",referralEvidence:"vendor_record",referralConfirmed:true};
+  assert.equal((await h.req("POST",confirmed)).status,201);
+  assert.deepEqual(await (await h.req("POST",{...confirmed,source:"forwarded_inbound",referralSource:"meta"})).json(),{saved:false,duplicate:true});
+  const get=async (query:string)=>(await (await h.req("GET",undefined,undefined,query)).json()).messages;
+  const vendor=await get("?source=voice_inbound&referral=city_wide&phone=4045550142");
+  assert.equal(vendor.length,1);
+  assert.equal(vendor[0].referralEvidence,"vendor_record");
+  assert.equal((await get("?referral=meta")).length,0);
+  const unknown=await get("?referral=unknown");
+  assert.equal(unknown.length,1); assert.equal(unknown[0].referralEvidence,null);
+  assert.equal((await h.req("GET",undefined,undefined,"?referral=bogus")).status,400);
+  assert.equal((await h.req("GET",undefined,undefined,"?source=automatic")).status,400);
+  h.account.role="technician";
+  assert.equal((await h.req("GET",undefined,undefined,"?referral=city_wide")).status,403);
+});
 test("business-only messages isolated from existing customer routes and rendered as text, never HTML or local cache", () => {
   const get=(f:string)=>readFileSync(new URL("../"+f,import.meta.url),"utf8");
   assert.match(get("netlify/functions/office-messages.mts"), /where\(eq\(employees.id, id\)\)/);
@@ -138,14 +162,25 @@ test("Messages view renders manually recorded source labels and clears private d
   view.render(false,()=>{}); assert.equal(requests,0); assert.equal(root.children.length,0);
   view.render(true,()=>{});
   assert.equal(requests,1); assert.match(root.allText(),/Manual log only/);
-  resolveResponse!({status:200,ok:true,json:async()=>({messages:[{...sample, peerPhone:"+14045550142", body:"Synthetic inbound", source:"forwarded_inbound"},{...sample, peerPhone:"+14045550142", body:"Synthetic outbound", source:"voice_outbound"}],hasMore:false})});
+  resolveResponse!({status:200,ok:true,json:async()=>({messages:[{...sample, peerPhone:"+14045550142", body:"Synthetic inbound", source:"forwarded_inbound",referralSource:"city_wide",referralEvidence:"vendor_record"},{...sample, peerPhone:"+14045550142", body:"Synthetic outbound", source:"voice_outbound",referralSource:"unknown",referralEvidence:null}],hasMore:false})});
   await flush();
   assert.match(root.allText(),/Inbound · copied from forwarded notification.*Synthetic inbound/);
   assert.match(root.allText(),/Outbound · checked in Google Voice.*Synthetic outbound/);
+  assert.match(root.allText(),/Referral: City Wide · Manually confirmed: Checked vendor\/referral record/);
+  assert.match(root.allText(),/Referral: Unknown \/ not confirmed/);
+  assert.match(root.allText(),/messages shown \(not bookings or paid jobs\)/);
+  const filter = root.allNodes().filter(n=>n.tagName==="form")[1];
+  const selects = filter.allNodes().filter(n=>n.tagName==="select");
+  selects[0].value="forwarded_inbound"; selects[1].value="city_wide";
+  filter.allNodes().find(n=>n.tagName==="input")!.value="4045550142";
+  filter.events.submit({preventDefault:()=>{}});
+  assert.match(paths[1],/phone=4045550142&source=forwarded_inbound&referral=city_wide/);
+  resolveResponse!({status:200,ok:true,json:async()=>({messages:[{...sample,peerPhone:"+14045550142",body:"Synthetic inbound",source:"forwarded_inbound",referralSource:"city_wide",referralEvidence:"vendor_record"},{...sample,peerPhone:"+14045550142",body:"Synthetic outbound",source:"voice_outbound"}],hasMore:false})});
+  await flush();
   const prepare = root.allNodes().find(n=>n.textContent==="Reply in Google Voice")!;
   assert.ok(prepare);
   const opening = prepare.events.click({});
-  assert.equal(paths[1],"/api/office-messages?access=1");
+  assert.equal(paths[2],"/api/office-messages?access=1");
   assert.doesNotMatch(root.allText(),/Copy reply draft/);
   resolveResponse!({status:200,ok:true,json:async()=>({allowed:true})});
   await opening;
@@ -158,7 +193,7 @@ test("Messages view renders manually recorded source labels and clears private d
   draft.value = "Synthetic draft, not sent";
   await root.allNodes().find(n=>n.textContent==="Copy reply draft")!.events.click({});
   assert.deepEqual(copied,["Synthetic draft, not sent"]);
-  assert.equal(requests,2,"copy must not send or write");
+  assert.equal(requests,3,"copy must not send or write");
   root.allNodes().find(n=>n.textContent==="File verified sent reply")!.events.click({});
   const filing = root.allNodes().find(n=>n.tagName==="form")!;
   const input = filing.allNodes().filter(n=>n.tagName==="input");
@@ -167,16 +202,16 @@ test("Messages view renders manually recorded source labels and clears private d
   assert.equal(input.find(n=>n.type==="checkbox")!.checked,false);
   assert.equal(filing.allNodes().find(n=>n.tagName==="textarea")!.value,"");
   assert.equal(filing.allNodes().find(n=>n.tagName==="select")!.value,"voice_outbound");
-  assert.equal(requests,2,"manual log preparation must not save or send");
+  assert.equal(requests,3,"manual log preparation must not save or send");
   // The other row's reply cannot be opened after access revocation.
   const other = root.allNodes().filter(n=>n.textContent==="Reply in Google Voice")[1];
   const denied = other.events.click({});
-  assert.equal(requests,3);
+  assert.equal(requests,4);
   resolveResponse!({status:403,ok:false,json:async()=>({error:"Role revoked"})});
   await denied;
   assert.doesNotMatch(root.allText(),/Synthetic inbound|Copy reply draft|Open conversation in Google Voice/);
   view.clear(); assert.equal(root.children.length,0);
-  view.render(true,()=>{}); assert.equal(requests,4);
+  view.render(true,()=>{}); assert.equal(requests,5);
   view.render(false,()=>{}); assert.equal(root.children.length,0);
   resolveResponse!({status:200,ok:true,json:async()=>({messages:[{...sample,body:"Private stale response"}]})});
   await flush();

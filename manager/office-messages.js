@@ -6,6 +6,19 @@
   var page = 1;
   var phone = "";
   var request = null;
+  var transportFilter = "", referralFilter = "";
+  var referralOptions = [["unknown","Unknown / not confirmed"], ["city_wide","City Wide"], ["google_business","Google Business Profile"], ["bbb_google_ads","BBB-managed Google Ads"], ["google_ads","Other Google Ads"], ["meta","Meta (Facebook / Instagram)"], ["erick","Erick"], ["website","Website"], ["customer_referral","Customer referral"], ["other","Other confirmed referral"]];
+  var evidenceOptions = [["contact_stated","Contact explicitly stated source"], ["vendor_record","Checked vendor/referral record"], ["campaign_record","Checked campaign or website referral record"]];
+  var transportOptions = [["voice_inbound","Inbound — checked in Google Voice"], ["forwarded_inbound","Inbound — copied from forwarded message notification"], ["voice_outbound","Outbound — checked in Google Voice"]];
+  function labelFor(options, value) {
+    var found = options.find(function (pair) { return pair[0] === value; });
+    return found ? found[1] : "";
+  }
+  function pick(options) {
+    var select = el("select");
+    options.forEach(function(pair) { var opt = el("option",pair[1]); opt.value=pair[0]; select.append(opt); });
+    return select;
+  }
   function host() { return document.getElementById("view-messages"); }
   function el(tag, text, cls) {
     var node = document.createElement(tag);
@@ -20,7 +33,7 @@
     request = null;
     authLost = null;
     page = 1;
-    phone = "";
+    phone = ""; transportFilter = ""; referralFilter = "";
     var root = host();
     if (root) root.replaceChildren();
   }
@@ -135,6 +148,8 @@
     request = new AbortController();
     var params = new URLSearchParams({ page: String(page) });
     if (phone) params.set("phone", phone);
+    if (transportFilter) params.set("source", transportFilter);
+    if (referralFilter) params.set("referral", referralFilter);
     results.replaceChildren(el("p", "Loading business messages…", "muted"));
     nav.replaceChildren();
     try {
@@ -154,6 +169,9 @@
         var labels = { voice_inbound: "Inbound · checked in Google Voice", forwarded_inbound: "Inbound · copied from forwarded notification", voice_outbound: "Outbound · checked in Google Voice" };
         var timestamp = new Date(row.occurredAt).toLocaleString("en-US", {timeZone:"America/New_York"}) + " ET";
         entry.append(el("p", (labels[row.source] || "Manually filed") + " · " + timestamp, "muted"));
+        var referral = labelFor(referralOptions,row.referralSource) || "Unknown / not confirmed";
+        var evidence = labelFor(evidenceOptions,row.referralEvidence);
+        entry.append(el("p", "Referral: " + referral + (evidence ? " · Manually confirmed: " + evidence : ""), "muted"));
         var text = el("p", row.body);
         text.style.whiteSpace = "pre-wrap";
         text.style.overflowWrap = "anywhere";
@@ -166,7 +184,7 @@
       next.disabled = !result.data.hasMore;
       prev.addEventListener("click", function () { page--; load(results, nav, notice, logReply); });
       next.addEventListener("click", function () { page++; load(results, nav, notice, logReply); });
-      nav.append(prev, el("span", "Page " + page, "muted"), next);
+      nav.append(prev, el("span", "Page " + page + " · " + rows.length + " messages shown (not bookings or paid jobs)", "muted"), next);
     } catch (e) {
       if (token === own && active && e.name !== "AbortError") results.replaceChildren(el("p", "Unable to load messages. Refresh to retry.", "empty"));
     }
@@ -196,14 +214,23 @@
     form.append(el("h2", "File a verified business message"));
     var peer = el("input"); peer.type = "tel"; peer.required = true; peer.maxLength = 40; peer.placeholder = "Other party's number";
     var contact = el("input"); contact.maxLength = 100; contact.placeholder = "Optional name/company";
-    var source = el("select"); source.required = true;
-    [["", "Choose source"], ["voice_inbound", "Inbound — checked in Google Voice"], ["forwarded_inbound", "Inbound — copied from forwarded message notification"], ["voice_outbound", "Outbound — checked in Google Voice"]].forEach(function (pair) { var opt = el("option", pair[1]); opt.value = pair[0]; source.append(opt); });
+    var source = pick([["","Choose transport / direction"]].concat(transportOptions)); source.required = true;
+    var referral = pick(referralOptions); referral.value = "unknown";
+    var evidence = pick([["","Choose evidence"]].concat(evidenceOptions)); evidence.disabled = true;
+    var referralConfirm = el("input"); referralConfirm.type = "checkbox"; referralConfirm.disabled = true;
+    function updateReferral() {
+      var known = referral.value !== "unknown";
+      evidence.disabled = !known; evidence.required = known;
+      referralConfirm.disabled = !known; referralConfirm.required = known;
+      evidence.value = ""; referralConfirm.checked = false;
+    }
+    referral.addEventListener("change",updateReferral);
     var time = el("input"); time.type = "datetime-local"; time.required = true; time.value = originalTime();
     var offset = el("select"); offset.required = true;
     [["", "Choose correct offset"], ["-05:00", "Eastern Standard Time (EST, UTC−5)"], ["-04:00", "Eastern Daylight Time (EDT, UTC−4)"]].forEach(function (pair) { var opt = el("option", pair[1]); opt.value = pair[0]; offset.append(opt); });
     var body = el("textarea"); body.required = true; body.maxLength = 2000; body.rows = 5; body.placeholder = "Paste the actual business message only—not an entire email.";
     var confirm = el("input"); confirm.type = "checkbox"; confirm.required = true;
-    form.append(field("Business contact phone", peer), field("Contact label (optional)", contact), field("Source / direction", source), field("Original message date and time (Atlanta)", time), field("Eastern offset at the date", offset), field("Message", body), field("I checked the original business message. It contains no personal messages, verification/security codes or financial credentials.", confirm));
+    form.append(field("Business contact phone", peer), field("Contact label (optional)", contact), field("Message transport / direction", source), field("Acquisition / referral source", referral), field("How was the referral confirmed?", evidence), field("I verified the selected referral using this evidence (not the shared office number).", referralConfirm), el("p", "Leave referral Unknown unless you have direct evidence. This is a message label, not verified campaign attribution or a booking/payment count.", "hint"), field("Original message date and time (Atlanta)", time), field("Eastern offset at the date", offset), field("Message", body), field("I checked the original business message. It contains no personal messages, verification/security codes or financial credentials.", confirm));
     var save = button("Save to private log", "submit"); save.className = "btn btn-primary";
     var notice = el("p", "", "muted"); notice.setAttribute("role", "status");
     form.append(save, notice); root.append(form);
@@ -211,6 +238,7 @@
       peer.value = row.peerPhone;
       contact.value = row.contactLabel || "";
       source.value = "voice_outbound";
+      referral.value = "unknown"; updateReferral();
       time.value = ""; offset.value = "";
       body.value = ""; confirm.checked = false;
       notice.textContent = "Check the actual sent message in Google Voice, paste the text, enter the original time, then confirm and save. Nothing has been recorded or sent.";
@@ -220,10 +248,12 @@
     var filter = el("form", null, "card"), filterPhone = el("input");
     filterPhone.type = "tel"; filterPhone.placeholder = "All business contacts";
     var search = button("Filter", "submit"), reset = button("Clear filter");
-    filter.append(field("Filter by phone number", filterPhone), search, reset); root.append(filter);
+    var filterTransport = pick([["","All transports"]].concat(transportOptions));
+    var filterReferral = pick([["","All referral sources"]].concat(referralOptions));
+    filter.append(field("Filter by phone number", filterPhone),field("Filter by transport",filterTransport),field("Filter by referral",filterReferral), search, reset); root.append(filter);
     var results = el("div"), nav = el("div", null, "row-between"); root.append(results, nav);
-    filter.addEventListener("submit", function (e) { e.preventDefault(); phone = filterPhone.value.trim(); page = 1; load(results, nav, notice, logReply); });
-    reset.addEventListener("click", function () { filterPhone.value = ""; phone = ""; page = 1; load(results, nav, notice, logReply); });
+    filter.addEventListener("submit", function (e) { e.preventDefault(); phone = filterPhone.value.trim(); transportFilter = filterTransport.value; referralFilter = filterReferral.value; page = 1; load(results, nav, notice, logReply); });
+    reset.addEventListener("click", function () { filterPhone.value = ""; phone = ""; filterTransport.value = ""; filterReferral.value = ""; transportFilter = ""; referralFilter = ""; page = 1; load(results, nav, notice, logReply); });
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
       if (!active || save.disabled) return;
@@ -232,13 +262,13 @@
       notice.textContent = "Saving…";
       try {
         var r = await fetchJson("", { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({
-          peerPhone:peer.value, contactLabel:contact.value, source:source.value,
+          peerPhone:peer.value, contactLabel:contact.value, source:source.value, referralSource:referral.value, referralEvidence:evidence.value || null, referralConfirmed:referralConfirm.checked,
           occurredAt:time.value + ":00" + offset.value, body:body.value, businessOnly:confirm.checked
         }) });
         if (!active || root.firstChild !== sessionRoot) return;
         if (!r.ok) { var error = responseError(r.data, r.status); if (error) notice.textContent = error; return; }
-        notice.textContent = r.data.duplicate ? "This message was already logged." : "Saved manually. Nothing was sent.";
-        body.value = ""; confirm.checked = false; page = 1; load(results, nav, notice, logReply);
+        notice.textContent = r.data.duplicate ? "This message was already logged; the original referral evidence was kept." : "Saved manually. Nothing was sent.";
+        body.value = ""; confirm.checked = false; referral.value = "unknown"; updateReferral(); page = 1; load(results, nav, notice, logReply);
       } catch (_) { if (active && root.firstChild === sessionRoot) notice.textContent = "Save not confirmed. Retry the same entry; duplicates are prevented."; }
       finally { save.disabled = false; }
     });

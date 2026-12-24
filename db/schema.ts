@@ -888,6 +888,8 @@ export const businessVoiceMessages = pgTable(
     peerPhone: text("peer_phone").notNull(),
     contactLabel: text("contact_label"),
     source: text().notNull(),
+    referralSource: text("referral_source").notNull().default("unknown"),
+    referralEvidence: text("referral_evidence"),
     body: text().notNull(),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
     recordedBy: integer("recorded_by").notNull(),

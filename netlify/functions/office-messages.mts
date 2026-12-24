@@ -1,5 +1,5 @@
 import type { Config } from "@netlify/functions";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { businessVoiceMessages, employees } from "../../db/schema.js";
 import { handleBusinessMessages } from "../../lib/business-messages.js";
@@ -18,10 +18,14 @@ export default async (req: Request) => handleBusinessMessages(req, {
     }).from(employees).where(eq(employees.id, id));
     return account;
   },
-  list: ({ peerPhone, offset, limit }) => db
+  list: ({ peerPhone, source, referralSource, offset, limit }) => db
     .select()
     .from(businessVoiceMessages)
-    .where(peerPhone ? eq(businessVoiceMessages.peerPhone, peerPhone) : undefined)
+    .where(and(
+      peerPhone ? eq(businessVoiceMessages.peerPhone, peerPhone) : undefined,
+      source ? eq(businessVoiceMessages.source, source) : undefined,
+      referralSource ? eq(businessVoiceMessages.referralSource, referralSource) : undefined
+    ))
     .orderBy(desc(businessVoiceMessages.occurredAt), desc(businessVoiceMessages.id))
     .limit(limit)
     .offset(offset),
