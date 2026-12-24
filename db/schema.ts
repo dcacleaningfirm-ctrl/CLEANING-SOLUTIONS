@@ -876,3 +876,25 @@ export const commercialOnboardingWorkspace = pgTable("commercial_onboarding_work
   vendors: jsonb().notNull(),
   drafts: jsonb().notNull().default([])
 });
+
+// Manually filed business messages from the existing Google Voice number.
+// Kept apart from the customer directory, marketing records and leads: the
+// latter have different audiences. No inbox sync, credentials, attachments,
+// provider send or customer/job mutation. ID is a deterministic replay key.
+export const businessVoiceMessages = pgTable(
+  "business_voice_messages",
+  {
+    id: text().primaryKey(),
+    peerPhone: text("peer_phone").notNull(),
+    contactLabel: text("contact_label"),
+    source: text().notNull(),
+    body: text().notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    recordedBy: integer("recorded_by").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    index("business_voice_messages_time_idx").on(table.occurredAt, table.id),
+    index("business_voice_messages_peer_idx").on(table.peerPhone, table.occurredAt, table.id)
+  ]
+);
