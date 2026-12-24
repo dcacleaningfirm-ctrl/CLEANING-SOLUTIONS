@@ -1,5 +1,5 @@
 import type { Config, Context } from "@netlify/functions";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { employees, jobs, leads, payments } from "../../db/schema.js";
 import { can, readSessionCookie } from "../../lib/manager-session.js";
@@ -40,66 +40,86 @@ export default async (req: Request, _context: Context) => {
     when ${leads.source} = 'phone' then coalesce(nullif(${leads.raw}->'attribution'->>'utm_source', ''), 'Phone call — ad source unconfirmed')
     else coalesce(nullif(${leads.raw}->'attribution'->>'utm_source', ''), nullif(${leads.source}, ''), 'unknown') end`;
   const campaignKey = sql<string>`coalesce(nullif(${leads.raw}->'attribution'->>'utm_campaign', ''), nullif(${leads.campaign}, ''), nullif(${leads.promotionCode}, ''), 'unattributed')`;
-  const revenue = sql<number>`cast(coalesce(sum(case when ${payments.status} = 'paid' then ${payments.amountCents} else 0 end), 0) as int)`;
-  const leadCount = sql<number>`cast(count(distinct ${leads.id}) as int)`;
-  const bookingCount = sql<number>`cast(count(distinct ${leads.jobId}) filter (where ${leads.jobId} is not null) as int)`;
+  // Deduplicate receipts before joining attribution; multiple leads for a job
+  // must never multiply the job's revenue. Conflicting job sources remain unknown.
+  const receipts = sql`with candidate_receipts as (
+      select *,case when nullif(trim(provider_ref),'') is null then 'row:'||id::text
+        else (case when provider in ('clover','clover_invoice') then 'clover' else provider end)||':'||trim(provider_ref) end as receipt_key
+      from payments where status='paid' and created_at <= now() at time zone 'UTC'
+    ), consistent_receipts as (
+      select receipt_key from candidate_receipts group by receipt_key
+      having count(distinct job_id)=1 and count(distinct customer_id)=1 and count(distinct amount_cents)=1
+    )
+    select distinct on (c.receipt_key) c.job_id,c.amount_cents,c.created_at,c.id,c.provider,c.note
+    from candidate_receipts c join consistent_receipts k on k.receipt_key=c.receipt_key
+    order by c.receipt_key,c.id`;
+  function aggregate(key: typeof sourceKey, excludeUnattributed=false) {
+    return db.select({
+      key:sql<string>`key`, leads:sql<number>`sum(lead_count)::int`, bookings:sql<number>`sum(booking_count)::int`,
+      revenueCents:sql<number>`coalesce(sum(revenue_cents),0)::int`
+    }).from(sql`(
+      with matching as (select id, job_id, source_ref, source, ${key} as key from leads where submitted_at >= ${since} and submitted_at <= now() at time zone 'UTC'),
+      unique_leads as (select case when count(distinct key)=1 then min(key) else 'unknown — conflicting attribution' end as key
+        from matching group by case when nullif(trim(source_ref),'') is null then 'lead:'||id::text else source||':'||trim(source_ref) end),
+      lead_counts as (select key,count(*) as n from unique_leads group by key),
+      attributed as (select job_id, case when count(distinct key)=1 then min(key) else 'unknown — conflicting attribution' end as key
+        from matching where job_id is not null group by job_id),
+      job_balances as (select job_id,sum(amount_cents) as net from (${receipts}) unique_receipts group by job_id)
+      select key,n as lead_count,0 as booking_count,0 as revenue_cents from lead_counts
+      union all select a.key,0,1,coalesce(b.net,0) from attributed a join jobs j on j.id=a.job_id and j.status not in ('cancelled','payment_pending')
+        left join job_balances b on b.job_id=a.job_id
+    ) source_rows`)
+      .where(excludeUnattributed?sql`key <> 'unattributed'`:undefined)
+      .groupBy(sql`key`).orderBy(sql`sum(revenue_cents) desc`,sql`sum(lead_count) desc`).limit(12);
+  }
 
-  const base = db
-    .select({ key: sourceKey, leads: leadCount, bookings: bookingCount, revenueCents: revenue })
-    .from(leads)
-    .leftJoin(jobs, eq(leads.jobId, jobs.id))
-    .leftJoin(payments, eq(payments.jobId, jobs.id))
-    .where(gte(leads.submittedAt, since))
-    .groupBy(sourceKey)
-    .orderBy(sql`${revenue} desc`, sql`${leadCount} desc`)
-    .limit(12);
-
-  const campaigns = db
-    .select({ key: campaignKey, leads: leadCount, bookings: bookingCount, revenueCents: revenue })
-    .from(leads)
-    .leftJoin(jobs, eq(leads.jobId, jobs.id))
-    .leftJoin(payments, eq(payments.jobId, jobs.id))
-    .where(and(gte(leads.submittedAt, since), sql`${campaignKey} <> 'unattributed'`))
-    .groupBy(campaignKey)
-    .orderBy(sql`${revenue} desc`, sql`${leadCount} desc`)
-    .limit(12);
-
-  // Event dates are UTC timestamps in storage. Count each job once per milestone.
+  // Week and eligibility are explicit. Only recorded ledger activity is
+  // exposed here: historical/manual card rows are not provider-verified.
   const weeklyQuery = db.select({
     key: sql<string>`source_key`, requests: sql<number>`count(*) filter (where stage = 'request')::int`,
+    bookings: sql<number>`count(*) filter (where stage='booking')::int`,
     deposits: sql<number>`count(*) filter (where stage = 'deposit')::int`,
-    completedPaid: sql<number>`count(*) filter (where stage = 'complete')::int`
+    completedPaid: sql<number>`count(*) filter (where stage = 'complete')::int`,
+    confirmedCapturePaid: sql<number>`count(*) filter (where stage='capture-complete')::int`
   }).from(sql`(
     with boundaries as (
       select date_trunc('week', now() at time zone 'America/New_York')
-        at time zone 'America/New_York' at time zone 'UTC' as start_at
+        at time zone 'America/New_York' at time zone 'UTC' as start_at, now() at time zone 'UTC' as end_at
+    ), lead_rows as (
+      select id,job_id,source_ref,source,submitted_at,${sourceKey} as source_key from leads where submitted_at<=now() at time zone 'UTC'
     ), attributed as (
-      select distinct on (job_id) job_id, ${sourceKey} as source_key
-      from leads where job_id is not null order by job_id, submitted_at, id
-    ), receipts as (
-      select job_id, created_at, sum(amount_cents) over
-        (partition by job_id order by created_at, id) as collected
-      from payments where status = 'paid'
+      select job_id,case when count(distinct source_key)=1 then min(source_key) else 'unknown — conflicting attribution' end as source_key
+      from lead_rows where job_id is not null group by job_id
+    ), unique_receipts as (${receipts}), running as (
+      select job_id,created_at,sum(amount_cents) over(partition by job_id order by created_at,id) as collected,
+        sum(amount_cents) over(partition by job_id) as net,
+        sum(case when amount_cents<0 or (provider='clover' and (note like 'Customer paid invoice balance through the secure Clover payment link. Reference %' or note like 'Staff card payment verified through Clover. Reference %')) then amount_cents else 0 end) over(partition by job_id) as confirmed_capture_net
+      from unique_receipts
     ), milestones as (
-      select j.id, coalesce(a.source_key, j.source, 'unknown') as source_key,
-        min(r.created_at) filter (where r.collected >= ceil(j.price_cents * 0.20)) as deposit_at,
-        case when j.status = 'completed' and j.completed_at is not null and max(r.collected) >= j.price_cents
-          then greatest(j.completed_at, min(r.created_at) filter (where r.collected >= j.price_cents)) end as complete_at
-      from jobs j join receipts r on r.job_id = j.id left join attributed a on a.job_id = j.id
-      where j.price_cents > 0 group by j.id, a.source_key
+      select j.id,j.created_at,j.completed_at,j.status,j.price_cents,coalesce(a.source_key,case when j.source='phone' then 'Phone call — ad source unconfirmed' when j.source='website' then 'Website — ad source unconfirmed' else nullif(j.source,'') end,'unknown') as source_key,
+        min(r.created_at) filter(where r.collected >= ceil(j.price_cents*0.20)) as deposit_at,
+        coalesce(max(r.net),0) as net, coalesce(max(r.confirmed_capture_net),0) as confirmed_capture_net
+      from jobs j left join running r on r.job_id=j.id left join attributed a on a.job_id=j.id
+      where j.status not in ('cancelled','payment_pending') group by j.id,a.source_key
     )
-    select ${sourceKey} as source_key, 'request' as stage from leads, boundaries
-      where submitted_at >= start_at and (job_id is not null or requested_date is not null)
-    union all select source_key, 'deposit' from milestones, boundaries where deposit_at >= start_at
-    union all select source_key, 'complete' from milestones, boundaries where complete_at >= start_at
+    select source_key,'request' as stage from (
+      select case when count(distinct source_key)=1 then min(source_key) else 'unknown — conflicting attribution' end as source_key,
+        min(submitted_at) as submitted_at
+      from lead_rows group by case when nullif(trim(source_ref),'') is null then 'lead:'||id::text else source||':'||trim(source_ref) end
+    ) unique_leads,boundaries where submitted_at between start_at and end_at
+    union all select source_key,'booking' from milestones,boundaries where created_at between start_at and end_at
+    union all select source_key,'deposit' from milestones,boundaries where price_cents>0 and net>=ceil(price_cents*0.20) and deposit_at between start_at and end_at
+    union all select source_key,'complete' from milestones,boundaries where price_cents>0 and status='completed' and net>=price_cents and completed_at between start_at and end_at
+    union all select source_key,'capture-complete' from milestones,boundaries where price_cents>0 and status='completed' and net>=price_cents and confirmed_capture_net>=price_cents and completed_at between start_at and end_at
   ) weekly_events`).groupBy(sql`source_key`).orderBy(sql`source_key`);
-  const [sources, campaignRows, weekly] = await Promise.all([base, campaigns, weeklyQuery]);
+  const [sources, campaignRows, weekly] = await Promise.all([aggregate(sourceKey), aggregate(campaignKey,true), weeklyQuery]);
 
   return json({
     periodDays: PERIOD_DAYS,
     since: since.toISOString(),
     sources,
     weekly,
+    coverage:{payments:"recorded ledger provisional; conflicting receipt identities excluded; legacy/manual capture evidence incomplete",spend:"unavailable",calls:"incomplete",verifiedCapture:"strictly recorded confirmed capture rows only (secure-link and staff); not a fresh provider reconciliation"},
     campaigns: campaignRows
   });
 };

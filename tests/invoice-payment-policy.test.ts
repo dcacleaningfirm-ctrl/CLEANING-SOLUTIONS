@@ -43,13 +43,31 @@ test("network ambiguity and provider errors remain blocked rather than permittin
     assert.equal(result.ok,false);assert.equal(result.status,409);assert.deepEqual(failures,[true]);assert.equal(recorded,0);
   }
 });
-test("an explicit invalid-card response is not counted as invoice revenue", async () => {
+test("unstructured 400 is ambiguous and cannot unlock reserved attempt", async () => {
   let uncertainty:boolean|undefined;
   const result=await collectInvoiceBalance({prepare:async()=>({kind:"ready",attempt}),charge:async()=>({httpStatus:400,charge:{}}),recordPaid:async()=>{throw Error("Must not record");},recordFailure:async(_,u)=>{uncertainty=u;}});
-  assert.equal(result.status,400);assert.equal(uncertainty,false);
+  assert.equal(result.status,409);assert.equal(uncertainty,true);
 });
 test("successful charge followed by ledger failure requires reconciliation and no new charge", async () => {
   let uncertain=false;
   const result=await collectInvoiceBalance({prepare:async()=>({kind:"ready",attempt}),charge:async()=>approved,recordPaid:async()=>{throw Error("database unavailable");},recordFailure:async(_,u)=>{uncertain=u;}});
   assert.equal(result.status,409);assert.equal(uncertain,true);assert.match(result.error!,/Do not pay again/);
+});
+
+
+test("HTTP error alone, malformed body or mismatched decline stays locked; exact failure is the only definite decline",async()=>{
+  const failed={...approved.charge,id:"charge_declined",status:"failed",paid:false,captured:false,external_reference_id:attempt.externalReference,amount_refunded:0};
+  for(const [charge,uncertain] of [[failed,false],[null,true],[{},true],[{...failed,external_reference_id:"other"},true],[{...failed,amount_refunded:undefined},true]] as const){
+    let actual:boolean|undefined;
+    const result=await collectInvoiceBalance({prepare:async()=>({kind:"ready",attempt}),charge:async()=>({httpStatus:402,charge}),recordPaid:async()=>{throw Error("must not record")},recordFailure:async(_,u)=>{actual=u}});
+    assert.equal(actual,uncertain);assert.equal(result.status,uncertain?409:400);
+  }
+});
+
+test("refunded, or explicitly mismatched direct capture stays locked",async()=>{
+  for(const extra of [{amount_refunded:100},{external_reference_id:"other-operation"}]){
+    let uncertain=false,recorded=false;
+    const result=await collectInvoiceBalance({prepare:async()=>({kind:"ready",attempt}),charge:async()=>({...approved,charge:{...approved.charge,...extra}}),recordPaid:async()=>{recorded=true},recordFailure:async(_,u)=>{uncertain=u}});
+    assert.equal(result.status,409);assert.equal(recorded,false);assert.equal(uncertain,true);
+  }
 });

@@ -13,7 +13,7 @@ const indexRefresh = read("tools/refresh-public-index-signals.mjs");
 const netlify = read("netlify.toml");
 const sw = read("manager/sw.js");
 
-assert.match(refundHelper, /amount_refunded/);
+assert.match(read("lib/clover-refund-policy.ts"), /amount_refunded/);
 assert.match(refundHelper, /clover_refund/);
 assert.match(refundHelper, /amountCents: -refundedCents/);
 assert.match(refundHelper, /campaignRecipients/);
