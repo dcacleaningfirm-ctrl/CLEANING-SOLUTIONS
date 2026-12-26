@@ -1,13 +1,16 @@
+import type { Context } from "@netlify/functions";
+import { shouldSkipScheduledWork } from "../../lib/scheduled-site-guard.js";
 import { and, asc, eq, gte, ne, sql } from "drizzle-orm";
-import { db } from "../../db/index.js";
-import { jobs, customers, jobEvents } from "../../db/schema.js";
 import { settings, payload, deliver } from "../../lib/ceo-hero.mjs";
 
 export const config = { schedule: "*/5 * * * *" };
 
-export default async function () {
+export default async function (_req: Request, context: Context) {
+  if (shouldSkipScheduledWork(context)) return new Response(null, { status: 204 });
   const cfg = settings(process.env);
   if (!cfg) return;
+  const { db } = await import("../../db/index.js");
+  const { jobs, customers, jobEvents } = await import("../../db/schema.js");
   // A provider can acknowledge HTTP delivery before checking the shared secret.
   // Replay only the explicitly selected test job, preserving its original receipt.
   const replay = cfg.mode === "test" && process.env.CEO_HERO_REPLAY_TEST_JOB_ID === String(cfg.testId);

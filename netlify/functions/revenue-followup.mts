@@ -1,130 +1,127 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { Config } from "@netlify/functions";
-import { db } from "../../db/index.js";
-import {
-  campaignEvents,
-  campaignRecipients,
-  customers,
-  leads,
-  notifications,
-  payments,
-  jobs
-} from "../../db/schema.js";
-import { money, SHACOLE_NUMBER } from "../../lib/voice-agent.js";
-import { normalizePhone, sendSms } from "../../lib/notify.js";
-
+import type { Config, Context } from "@netlify/functions";
+import { shouldSkipScheduledWork } from "../../lib/scheduled-site-guard.js";
 const DEPOSIT_PERCENT = 20;
 const FIRST_REMINDER_MS = 15 * 60 * 1000;
 
-async function paidForJob(jobId: number): Promise<number> {
-  const [row] = await db
-    .select({ value: sql<number>`cast(coalesce(sum(${payments.amountCents}), 0) as int)` })
-    .from(payments)
-    .where(and(eq(payments.jobId, jobId), eq(payments.status, "paid")));
-  return Number(row?.value || 0);
-}
-
-async function hasNotification(jobId: number, kind: string): Promise<boolean> {
-  const [row] = await db
-    .select({ id: notifications.id })
-    .from(notifications)
-    .where(and(eq(notifications.jobId, jobId), eq(notifications.kind, kind)))
-    .limit(1);
-  return Boolean(row);
-}
-
-async function recordSms(input: {
-  jobId: number;
-  customerId: number;
-  kind: string;
-  to: string;
-  body: string;
-}) {
-  if (!input.to || await hasNotification(input.jobId, input.kind)) return false;
-  const result = await sendSms({ to: input.to, body: input.body });
-  await db.insert(notifications).values({
-    jobId: input.jobId,
-    customerId: input.customerId,
-    kind: input.kind,
-    channel: "sms",
-    recipient: normalizePhone(input.to) || input.to,
-    body: input.body,
-    status: result.ok ? "sent" : "failed",
-    provider: result.provider,
-    providerRef: result.providerRef,
-    error: result.error
-  });
-  return result.ok;
-}
-
-async function alertOfficeAbandonedDeposit(input: {
-  jobId: number;
-  customerId: number;
-  customerName: string;
-  phone: string;
-  serviceType: string;
-  depositCents: number;
-}) {
-  const kind = "deposit_abandoned_office_15m";
-  const body = `DCA deposit pending — CALL NOW: ${input.customerName || "customer"}, ${input.phone || "no phone"}, ${input.serviceType}, job #${input.jobId}, deposit ${money(input.depositCents)}. Customer reached checkout but has not paid after 15 minutes.`;
-  return recordSms({ jobId: input.jobId, customerId: input.customerId, kind, to: SHACOLE_NUMBER, body });
-}
-
-async function reconcileCampaignRevenue(input: {
-  jobId: number;
-  customerId: number;
-  campaign: string | null;
-  paidCents: number;
-}) {
-  const match = /^c(\d+)$/.exec(String(input.campaign || "").trim());
-  if (!match) return false;
-  const campaignId = Number(match[1]);
-  if (!Number.isInteger(campaignId) || campaignId < 1) return false;
-
-  const [recipient] = await db
-    .select({
-      id: campaignRecipients.id,
-      bookedAt: campaignRecipients.bookedAt,
-      revenueCents: campaignRecipients.revenueCents,
-      channel: campaignRecipients.channel
-    })
-    .from(campaignRecipients)
-    .where(and(
-      eq(campaignRecipients.campaignId, campaignId),
-      eq(campaignRecipients.customerId, input.customerId)
-    ))
-    .orderBy(desc(campaignRecipients.clickedAt), desc(campaignRecipients.sentAt), desc(campaignRecipients.createdAt))
-    .limit(1);
-
-  if (!recipient) return false;
-  const firstBooking = !recipient.bookedAt;
-  const revenueChanged = Number(recipient.revenueCents || 0) !== input.paidCents;
-  if (!firstBooking && !revenueChanged && input.jobId) return false;
-
-  await db
-    .update(campaignRecipients)
-    .set({
-      bookedAt: recipient.bookedAt || new Date(),
-      jobId: input.jobId,
-      revenueCents: input.paidCents,
-      updatedAt: new Date()
-    })
-    .where(eq(campaignRecipients.id, recipient.id));
-
-  if (firstBooking) {
-    await db.insert(campaignEvents).values({
-      campaignId,
-      recipientId: recipient.id,
-      customerId: input.customerId,
-      channel: recipient.channel,
-      kind: "booked",
-      detail: `Job #${input.jobId} attributed to campaign c${campaignId}; collected revenue ${money(input.paidCents)}`
-    });
+export default async (_req: Request, context: Context) => {
+  if (shouldSkipScheduledWork(context)) {
+    console.info("revenue-followup skipped: secondary project");
+    return new Response(null, { status: 204 });
   }
-  return true;
-}
+  const { db } = await import("../../db/index.js");
+  const { campaignEvents, campaignRecipients, customers, leads, notifications, payments, jobs } = await import("../../db/schema.js");
+  const { money, SHACOLE_NUMBER } = await import("../../lib/voice-agent.js");
+  const { normalizePhone, sendSms } = await import("../../lib/notify.js");
 
-export default async () => {
+  async function paidForJob(jobId: number): Promise<number> {
+    const [row] = await db
+      .select({ value: sql<number>`cast(coalesce(sum(${payments.amountCents}), 0) as int)` })
+      .from(payments)
+      .where(and(eq(payments.jobId, jobId), eq(payments.status, "paid")));
+    return Number(row?.value || 0);
+  }
+
+  async function hasNotification(jobId: number, kind: string): Promise<boolean> {
+    const [row] = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(and(eq(notifications.jobId, jobId), eq(notifications.kind, kind)))
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async function recordSms(input: {
+    jobId: number;
+    customerId: number;
+    kind: string;
+    to: string;
+    body: string;
+  }) {
+    if (!input.to || await hasNotification(input.jobId, input.kind)) return false;
+    const result = await sendSms({ to: input.to, body: input.body });
+    await db.insert(notifications).values({
+      jobId: input.jobId,
+      customerId: input.customerId,
+      kind: input.kind,
+      channel: "sms",
+      recipient: normalizePhone(input.to) || input.to,
+      body: input.body,
+      status: result.ok ? "sent" : "failed",
+      provider: result.provider,
+      providerRef: result.providerRef,
+      error: result.error
+    });
+    return result.ok;
+  }
+
+  async function alertOfficeAbandonedDeposit(input: {
+    jobId: number;
+    customerId: number;
+    customerName: string;
+    phone: string;
+    serviceType: string;
+    depositCents: number;
+  }) {
+    const kind = "deposit_abandoned_office_15m";
+    const body = `DCA deposit pending — CALL NOW: ${input.customerName || "customer"}, ${input.phone || "no phone"}, ${input.serviceType}, job #${input.jobId}, deposit ${money(input.depositCents)}. Customer reached checkout but has not paid after 15 minutes.`;
+    return recordSms({ jobId: input.jobId, customerId: input.customerId, kind, to: SHACOLE_NUMBER, body });
+  }
+
+  async function reconcileCampaignRevenue(input: {
+    jobId: number;
+    customerId: number;
+    campaign: string | null;
+    paidCents: number;
+  }) {
+    const match = /^c(\d+)$/.exec(String(input.campaign || "").trim());
+    if (!match) return false;
+    const campaignId = Number(match[1]);
+    if (!Number.isInteger(campaignId) || campaignId < 1) return false;
+
+    const [recipient] = await db
+      .select({
+        id: campaignRecipients.id,
+        bookedAt: campaignRecipients.bookedAt,
+        revenueCents: campaignRecipients.revenueCents,
+        channel: campaignRecipients.channel
+      })
+      .from(campaignRecipients)
+      .where(and(
+        eq(campaignRecipients.campaignId, campaignId),
+        eq(campaignRecipients.customerId, input.customerId)
+      ))
+      .orderBy(desc(campaignRecipients.clickedAt), desc(campaignRecipients.sentAt), desc(campaignRecipients.createdAt))
+      .limit(1);
+
+    if (!recipient) return false;
+    const firstBooking = !recipient.bookedAt;
+    const revenueChanged = Number(recipient.revenueCents || 0) !== input.paidCents;
+    if (!firstBooking && !revenueChanged && input.jobId) return false;
+
+    await db
+      .update(campaignRecipients)
+      .set({
+        bookedAt: recipient.bookedAt || new Date(),
+        jobId: input.jobId,
+        revenueCents: input.paidCents,
+        updatedAt: new Date()
+      })
+      .where(eq(campaignRecipients.id, recipient.id));
+
+    if (firstBooking) {
+      await db.insert(campaignEvents).values({
+        campaignId,
+        recipientId: recipient.id,
+        customerId: input.customerId,
+        channel: recipient.channel,
+        kind: "booked",
+        detail: `Job #${input.jobId} attributed to campaign c${campaignId}; collected revenue ${money(input.paidCents)}`
+      });
+    }
+    return true;
+  }
+
   const now = Date.now();
   const candidates = await db
     .select({

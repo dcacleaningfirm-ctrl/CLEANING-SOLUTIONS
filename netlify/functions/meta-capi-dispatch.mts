@@ -1,10 +1,10 @@
-import type { Config } from "@netlify/functions";
+import type { Config, Context } from "@netlify/functions";
+import { shouldSkipScheduledWork } from "../../lib/scheduled-site-guard.js";
 import { and, asc, eq, sql } from "drizzle-orm";
-import { db } from "../../db/index.js";
-import { leadEvents } from "../../db/schema.js";
 import { parseCrmEvent, sendCrmEvent } from "../../lib/meta-capi.js";
 
-export default async () => {
+export default async (_req: Request, context: Context) => {
+  if (shouldSkipScheduledWork(context)) return new Response(null, { status: 204 });
   // Explicit activation only. Production credentials are never used in previews.
   // Netlify does not guarantee that the build-only CONTEXT variable exists
   // at function runtime. Activation and the token must be production-scoped.
@@ -13,6 +13,8 @@ export default async () => {
   const pixelId = process.env.META_CAPI_PIXEL_ID || "";
   const accessToken = process.env.META_CAPI_ACCESS_TOKEN || "";
   if (!pixelId || !accessToken) { console.error("meta-capi: credentials missing"); return; }
+  const { db } = await import("../../db/index.js");
+  const { leadEvents } = await import("../../db/schema.js");
   const pending = await db.select().from(leadEvents).where(and(
     eq(leadEvents.kind, "meta_capi_pending"),
     sql`not exists (select 1 from lead_events receipt where receipt.kind in ('meta_capi_sent', 'meta_capi_rejected') and receipt.message = cast(${leadEvents.id} as text))`

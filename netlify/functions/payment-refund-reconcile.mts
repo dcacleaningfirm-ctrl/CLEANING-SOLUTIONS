@@ -1,9 +1,8 @@
-import type { Config,Context } from "@netlify/functions";
-import { queueOfficeRecordedPaymentAlert,alertOfficePhone } from "../../lib/owner-push.js";
-import { alertOfficePayment } from "../../lib/office-payment-alert.js";
-import { reconcileRecentCloverRefunds } from "../../lib/clover-refund-reconcile.js";
+import type { Config, Context } from "@netlify/functions";
+import { shouldSkipScheduledWork } from "../../lib/scheduled-site-guard.js";
 
-export default async (_req:Request,context:Context) => {
+export default async (_req: Request, context: Context) => {
+  if (shouldSkipScheduledWork(context)) return new Response(null, { status: 204 });
   const apiKey = Netlify.env.get("CLOVER_API_KEY") || "";
   const environment = Netlify.env.get("CLOVER_ENVIRONMENT") || "sandbox";
 
@@ -12,6 +11,9 @@ export default async (_req:Request,context:Context) => {
     return;
   }
 
+  const { queueOfficeRecordedPaymentAlert, alertOfficePhone } = await import("../../lib/owner-push.js");
+  const { alertOfficePayment } = await import("../../lib/office-payment-alert.js");
+  const { reconcileRecentCloverRefunds } = await import("../../lib/clover-refund-reconcile.js");
   const result = await reconcileRecentCloverRefunds({ apiKey, environment }, 75);
   const {confirmedAlerts,...stats}=result;
   console.log("payment-refund-reconcile", stats);
