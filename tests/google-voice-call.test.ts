@@ -19,6 +19,7 @@ test("source evidence is required and never changes call identity",()=>{
   const b=readOfficeCall({...call,phone:"+1 (404) 555-0199",googleVoiceSource:"bbb",googleVoiceEvidenceKind:"caller_stated",googleVoiceEvidenceRef:"caller stated BBB",callAt:"2026-12-27T20:13:40.000Z"},now);
   assert.equal(b.sourceRef,readOfficeCall(call,now).sourceRef);
   assert.equal(b.raw.source,"bbb");
+  assert.equal(readOfficeCallSource({googleVoiceSource:"square",googleVoiceEvidenceKind:"caller_stated",googleVoiceEvidenceRef:"Caller stated Square turnover site"}).source,"square");
   assert.notEqual(b.sourceRef,readOfficeCall({...call,callAt:"2026-12-27T20:14:00.000Z"},now).sourceRef);
   assert.equal(readOfficeCallSource({googleVoiceSource:"phone",googleVoiceEvidenceKind:"caller_stated",googleVoiceEvidenceRef:"unverified"}).evidenceRef,null);
 });

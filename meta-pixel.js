@@ -171,6 +171,7 @@
     if (google && medium === "organic") return { source: "Google organic tagged", paid: false, id: "" };
     if (meta || metaClick) return { source: "Meta referral tagged (paid unconfirmed)", paid: false, id: metaClick };
     if (source === "citylocal" || source === "citylocal101" || source === "citylocalpro") return { source: "CityLocal referral", paid: false, id: "" };
+    if (source === "square" && medium === "referral") return { source: "Square turnover referral", paid: false, id: "" };
     return { source: "Other or untagged website", paid: false, id: "" };
   }
 

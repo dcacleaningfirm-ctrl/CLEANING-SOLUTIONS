@@ -1314,7 +1314,7 @@
     api("leads" + query + (query ? "&" : "?") + "page=" + requestedPage).then(function (d) {
       if (request !== latestLeadListRequest || !list.isConnected) return;
       state.leadVocab = { sources: d.sources, statuses: d.statuses };
-      fillLeadSelect("lf-source", d.sources, state.leadFilters.source, "Every source");
+      fillLeadSelect("lf-source", d.filterSources || d.sources, state.leadFilters.source, "Every source");
       fillLeadSelect("lf-service", plainOptions(d.services), state.leadFilters.service, "Every service");
       fillLeadSelect("lf-promotion", plainOptions(d.promotions), state.leadFilters.promotion, "Every promotion");
       document.getElementById("lf-zone").value = state.leadFilters.zone;
@@ -1500,7 +1500,7 @@
     return [["phone","Unknown — phone call"],["google_business","Google Business Profile"],["bbb","BBB / BBB-managed ads"],
       ["google_ads","Google Ads (other)"],["meta","Facebook / Instagram"],["citylocal","CityLocal"],
       ["ceohero","CEOHero / LeadLove"],["goodzer","Goodzer"],["nextdoor","Nextdoor"],["erik_marketing","Erik Marketing"],
-      ["chatgpt","ChatGPT"],["website","Website"],["customer_referral","Customer referral"],["other","Other — describe evidence"]];
+      ["chatgpt","ChatGPT"],["website","Website"],["square","Square turnover site"],["customer_referral","Customer referral"],["other","Other — describe evidence"]];
   }
   function editVoiceSource(l) {
     var e = l.raw.googleVoiceCall;

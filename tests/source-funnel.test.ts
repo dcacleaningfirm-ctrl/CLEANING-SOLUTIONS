@@ -59,6 +59,8 @@ test("browser tags produce deduped intent/arrivals, preserving source without ra
   assert.deepEqual(await browser(url),posted);
   assert.deepEqual((await browser(domain+"/?fbclid=synthetic-click")).map(x=>x.kind),["phone_tap"]);
   assert.deepEqual((await browser(domain+"/?utm_source=facebook&utm_medium=paid_social")).map(x=>x.kind),["paid_arrival","phone_tap"]);
+  assert.deepEqual((await browser(domain+"/contact?utm_source=square&utm_medium=referral&utm_campaign=square_legacy_commercial")).map(x=>[x.kind,x.source]), [["phone_tap","Square turnover referral"]]);
+  assert.equal(publicEvent({...paid,source:"Square turnover referral"}),null);
   assert.deepEqual(await browser(url,new Map(),{globalPrivacyControl:true}),[]);
   assert.deepEqual(await browser(url,new Map(),{doNotTrack:"1"}),[]);
   assert.deepEqual(await browser("https://secondary.netlify.app/?gclid=private-synthetic-id"),[]);

@@ -35,7 +35,7 @@ export default async (req: Request, _context: Context) => {
   const verifiedVoiceSource = sql<string>`case
     when ${verifiedVoiceRef} and ${leads.raw}->'googleVoiceCall'->>'evidenceKind' in ('caller_stated','campaign_record','referral_record')
       and nullif(trim(${leads.raw}->'googleVoiceCall'->>'evidenceRef'),'') is not null
-      and ${leads.raw}->'googleVoiceCall'->>'source' in ('google_business','bbb','google_ads','meta','citylocal','ceohero','goodzer','nextdoor','erik_marketing','chatgpt','website','customer_referral','other')
+      and ${leads.raw}->'googleVoiceCall'->>'source' in ('google_business','bbb','google_ads','meta','citylocal','ceohero','goodzer','nextdoor','erik_marketing','chatgpt','website','customer_referral','square','other')
       then ${leads.raw}->'googleVoiceCall'->>'source'
     else 'Phone call — ad source unconfirmed' end`;
   const sourceKey = sql<string>`case
@@ -45,6 +45,7 @@ export default async (req: Request, _context: Context) => {
     when ${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms' then 'Customer text reply'
     when ${leads.source} = 'chatgpt'
       or lower(${leads.raw}->'attribution'->>'utm_source') in ('chatgpt', 'chatgpt.com') then 'ChatGPT'
+    when ${leads.source} = 'website' and lower(coalesce(nullif(${leads.raw}->'attribution'->>'utm_source',''), ${leads.raw}->>'utm_source')) = 'square' then 'square'
     when ${leads.source} = 'phone' then coalesce(nullif(${leads.raw}->'attribution'->>'utm_source', ''), 'Phone call — ad source unconfirmed')
     else coalesce(nullif(${leads.raw}->'attribution'->>'utm_source', ''), nullif(${leads.source}, ''), 'unknown') end`;
   const campaignKey = sql<string>`coalesce(nullif(${leads.raw}->'attribution'->>'utm_campaign', ''), nullif(${leads.campaign}, ''), nullif(${leads.promotionCode}, ''), 'unattributed')`;

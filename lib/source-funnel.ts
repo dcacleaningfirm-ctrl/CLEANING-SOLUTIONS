@@ -9,6 +9,7 @@ export const FUNNEL_SOURCES = [
   "Google organic tagged",
   "Meta referral tagged (paid unconfirmed)",
   "CityLocal referral",
+  "Square turnover referral",
   "Other or untagged website"
 ] as const;
 export type PublicFunnelSource = typeof FUNNEL_SOURCES[number];

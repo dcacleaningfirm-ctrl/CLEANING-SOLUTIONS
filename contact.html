@@ -403,6 +403,14 @@
                   <option value="upholstery-cleaning">Upholstery and furniture cleaning</option>
                   <option value="designer-furniture">Designer or delicate furniture</option>
                   <option value="move-cleaning">Move-in or move-out cleaning</option>
+                  <option value="vacant-unit-turnover">Vacant apartment / multi-unit turnover</option>
+                  <option value="carpet-restoration">Carpet restoration</option>
+                  <option value="odor-remediation">Odor remediation</option>
+                  <option value="water-extraction">Flood cleanup / water extraction</option>
+                  <option value="commercial-property">Commercial property quote</option>
+                  <option value="hvac-repair">HVAC repair / diagnostic</option>
+                  <option value="hvac-tune-up">HVAC system tune-up</option>
+                  <option value="refrigerant-recharge">Refrigerant recharge request</option>
                   <option value="dryer-vent">Dryer vent sweeping</option>
                   <option value="multiple">Multiple services</option>
                   <option value="other">Other or general inquiry</option>
@@ -503,6 +511,15 @@
   (function () {
     var form = document.getElementById('contact-form');
     if (!form) return;
+    // A Square referral may suggest a service, but never price or submit it.
+    var arrival = new URLSearchParams(window.location.search);
+    if (arrival.get('utm_source') === 'square') {
+      var suggested = arrival.get('service');
+      var servicePicker = document.getElementById('contact-service');
+      if (servicePicker && suggested && Array.from(servicePicker.options).some(function (option) { return option.value === suggested; })) {
+        servicePicker.value = suggested;
+      }
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var btn = form.querySelector('button[type="submit"]');
