@@ -7,7 +7,7 @@
  *
  * Bump VERSION to push a new shell to every installed phone.
  */
-var VERSION = "dca-manager-v35-payment-and-office-messages";
+var VERSION = "dca-manager-v36-source-funnel-evidence";
 var SHELL = [
   "/manager/",
   "/manager/manager.css",

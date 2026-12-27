@@ -900,3 +900,19 @@ export const businessVoiceMessages = pgTable(
     index("business_voice_messages_peer_idx").on(table.peerPhone, table.occurredAt, table.id)
   ]
 );
+
+// Private aggregate measurement evidence, not requests, customers or jobs.
+// Only a one-way event key and a fixed source label are retained. No raw ad
+// click ID, call SID, browser session ID, phone number, IP, URL or referrer.
+export const sourceFunnelEvents = pgTable(
+  "source_funnel_events",
+  {
+    id: text().primaryKey(),
+    kind: text().notNull(),
+    source: text().notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    index("source_funnel_events_recorded_at_idx").on(table.recordedAt)
+  ]
+);

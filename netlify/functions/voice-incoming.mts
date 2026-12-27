@@ -35,6 +35,16 @@ export default async (req: Request, context: Context) => {
   const caller = String(params.get("From") || "").trim();
   if (!callSid || !caller) return twiml("<Hangup/>", 400);
 
+  // This is signed provider evidence of an incoming call, not of an answered
+  // call or a paid-ad source. Capture once without delaying the greeting or
+  // changing any routing/notification behavior.
+  if (typeof context.waitUntil === "function") context.waitUntil(Promise.resolve().then(async () => {
+    const { verifiedIncomingCall, recordSourceFunnelEvent, isPrimaryFunnelSite } = await import("../../lib/source-funnel.js");
+    if (!isPrimaryFunnelSite(context)) return;
+    const event = verifiedIncomingCall(callSid, params.get("Direction"));
+    if (event) await recordSourceFunnelEvent(event);
+  }).catch(() => console.warn("Incoming call measurement unavailable")));
+
   try {
     const state = newVoiceCall(callSid, caller);
     await getStore({ name: STORE, consistency: "strong" }).setJSON(callSid, state);

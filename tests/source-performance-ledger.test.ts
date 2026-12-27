@@ -32,6 +32,7 @@ insert into payments values
 (6,4,4,'clover','C3',10000,'paid','conflicting duplicate',now()),
 (7,5,5,'clover_invoice','attempt:unknown',10000,'unknown','unknown',now());
     `);
+    await pg.exec(readFileSync(new URL("../netlify/database/migrations/20261227195742_source_funnel_events/migration.sql",import.meta.url),"utf8"));
     (globalThis as any).__scorecard=drizzle({client:pg});
     registerHooks({
       resolve(specifier,context,next){return next(specifier.startsWith(".")&&specifier.endsWith(".js")&&/\/(netlify\/functions|lib|db)\//.test(context.parentURL||"")?specifier.slice(0,-3)+".ts":specifier,context)},
@@ -41,10 +42,23 @@ insert into payments values
         return next(url,context);
       }
     });
+    const {publicEvent,verifiedIncomingCall,recordSourceFunnelEvent}=await import("../lib/source-funnel.ts");
+    const arrival=publicEvent({kind:"paid_arrival",key:"1".repeat(64),source:"Google Ads — BBB tagged"})!;
+    const tap=publicEvent({kind:"phone_tap",key:"1".repeat(64),source:"Google Ads — BBB tagged"})!;
+    const incoming=verifiedIncomingCall("CA"+"1".repeat(32),"inbound")!;
+    for (const event of [arrival,arrival,tap,tap,incoming,incoming]) await recordSourceFunnelEvent(event);
+    await pg.exec("insert into source_funnel_events values ('old','paid_arrival','Google Ads — other or unspecified',now()-interval '100 days')");
+    await recordSourceFunnelEvent(tap);
+    assert.equal((await pg.query("select count(*)::int as n from source_funnel_events")).rows[0].n,3);
     const {default:handler}=await import("../netlify/functions/source-performance.mts");
     const r=await handler(new Request("https://example.test/api/source-performance"),{} as any);
     assert.equal(r.status,200); const data=await r.json();
     const sum=(rows:any[],key:string)=>rows.reduce((n,row)=>n+row[key],0);
+    assert.equal(data.funnelEvidence.available,true);
+    assert.equal(sum(data.funnelEvidence.weekly,"paidArrivals"),1);
+    assert.equal(sum(data.funnelEvidence.weekly,"phoneTaps"),1);
+    assert.equal(sum(data.funnelEvidence.weekly,"incomingCalls"),1);
+    assert.equal(data.funnelEvidence.weekly.find((x:any)=>x.incomingCalls===1).source,"Twilio incoming — acquisition unknown");
     assert.equal(sum(data.weekly,"completedPaid"),1);
     assert.equal(sum(data.weekly,"confirmedCapturePaid"),1);
     assert.equal(sum(data.weekly,"requests"),5);
@@ -52,5 +66,11 @@ insert into payments values
     assert.equal(sum(data.sources,"revenueCents"),10000);
     assert.equal(data.weekly.find((x:any)=>x.key==="unknown — conflicting attribution").requests,1);
     assert.equal(data.weekly.find((x:any)=>x.key==="unknown — conflicting attribution").completedPaid,0);
+    await pg.exec("drop table source_funnel_events");
+    const legacy=await handler(new Request("https://example.test/api/source-performance"),{} as any);
+    assert.equal(legacy.status,200);
+    const legacyData=await legacy.json();
+    assert.deepEqual(legacyData.funnelEvidence,{available:false,weekly:[]});
+    assert.equal(sum(legacyData.weekly,"completedPaid"),1);
   } finally { await pg.close(); }
 });

@@ -132,10 +132,123 @@
     return params;
   }
 
+  // Private DCA funnel measurement: deliberately separate from third-party
+  // conversion tracking. No raw URL, referrer, click ID, contact fields,
+  // phone number or session token is submitted to the first-party endpoint.
+  var funnelScope = null;
+  var funnelSent = {};
+  var FUNNEL_SESSION = "dca-funnel-session-v1";
+  var FUNNEL_SCOPE = "dca-funnel-scope-v1";
+  var FUNNEL_SENT = "dca-funnel-sent-v1";
+
+  function privateFunnelAllowed() {
+    return location.origin === "https://www.dcacleaningsolutions.com" &&
+      !/^\/(?:manager|pay|api|native|admin|staff|tools|deposit-receipt|thank-you)(?:[/.]|$)/i.test(location.pathname) &&
+      window.crypto && window.crypto.subtle && typeof window.crypto.getRandomValues === "function" &&
+      typeof window.TextEncoder === "function" &&
+      !navigator.globalPrivacyControl && navigator.doNotTrack !== "1" && window.doNotTrack !== "1";
+  }
+
+  function funnelClassify(params) {
+    var source = String(params.get("utm_source") || "").trim().toLowerCase().replace(/[+_-]+/g, " ");
+    var medium = String(params.get("utm_medium") || "").trim().toLowerCase().replace(/[+_-]+/g, " ");
+    var campaign = String(params.get("utm_campaign") || "").trim().toLowerCase();
+    var paid = /^(?:cpc|ppc|paid(?: social| search)?|display|sem|cpm)$/.test(medium);
+    // A click ID is a tag, not a provider-confirmed paid/billed click.
+    function click(name) {
+      var v = params.get(name) || "";
+      return /^[A-Za-z0-9_.~-]{8,240}$/.test(v) ? name + ":" + v : "";
+    }
+    var googleClick = click("gclid") || click("gbraid") || click("wbraid");
+    var metaClick = click("fbclid");
+    var google = source === "google" || source === "google ads" || source === "adwords";
+    var meta = /^(?:facebook|instagram|meta|fb|ig|meta ads|facebook ads|instagram ads)$/.test(source);
+    if (googleClick || source === "google ads" || source === "adwords" || (google && paid)) {
+      return { source: campaign === "bbb" ? "Google Ads — BBB tagged" : "Google Ads — other or unspecified", paid: true, id: googleClick };
+    }
+    if (meta && (paid || / ads$/.test(source))) return { source: "Meta Ads — paid tagged", paid: true, id: metaClick };
+    if (paid) return { source: "Other paid tagged", paid: true, id: "" };
+    if (google && medium === "organic") return { source: "Google organic tagged", paid: false, id: "" };
+    if (meta || metaClick) return { source: "Meta referral tagged (paid unconfirmed)", paid: false, id: metaClick };
+    if (source === "citylocal" || source === "citylocal101" || source === "citylocalpro") return { source: "CityLocal referral", paid: false, id: "" };
+    return { source: "Other or untagged website", paid: false, id: "" };
+  }
+
+  function hex(bytes) {
+    return Array.from(bytes, function (byte) { return byte.toString(16).padStart(2, "0"); }).join("");
+  }
+
+  function sessionToken() {
+    var session = "";
+    try { session = sessionStorage.getItem(FUNNEL_SESSION) || ""; } catch (error) {}
+    if (!/^[a-f0-9]{32}$/.test(session)) {
+      session = hex(window.crypto.getRandomValues(new Uint8Array(16)));
+      try { sessionStorage.setItem(FUNNEL_SESSION, session); } catch (error) {}
+    }
+    return session;
+  }
+
+  function trackPrivateFunnel(kind, scope) {
+    if (!scope || (kind === "paid_arrival" && !scope.paid)) return;
+    var key = kind + ":" + scope.key;
+    if (funnelSent[key]) return;
+    try {
+      var prior = JSON.parse(sessionStorage.getItem(FUNNEL_SENT) || "[]");
+      if (Array.isArray(prior) && prior.indexOf(key) !== -1) return;
+    } catch (error) {}
+    funnelSent[key] = true;
+    // Best effort, never block tel navigation or booking completion.
+    fetch("/api/source-funnel-event", {
+      method: "POST", credentials: "omit", cache: "no-store", keepalive: true,
+      referrerPolicy: "no-referrer", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: kind, source: scope.source, key: scope.key })
+    }).then(function (response) {
+      if (!response.ok) return;
+      // Avoid duplicate requests/execution on every page refresh in this
+      // browser; durable server dedupe still handles other tabs/retries.
+      try {
+        var sent = JSON.parse(sessionStorage.getItem(FUNNEL_SENT) || "[]");
+        if (!Array.isArray(sent)) sent = [];
+        if (sent.indexOf(key) === -1) sent.push(key);
+        sessionStorage.setItem(FUNNEL_SENT, JSON.stringify(sent.slice(-32)));
+      } catch (error) {}
+    }).catch(function () {});
+  }
+
+  function setupPrivateFunnel() {
+    if (!privateFunnelAllowed()) return;
+    try {
+      var params = new URLSearchParams(location.search);
+      var explicitlyTagged = ["utm_source", "utm_medium", "utm_campaign", "gclid", "gbraid", "wbraid", "fbclid"].some(function (k) { return params.has(k); });
+      var direct = funnelClassify(params);
+      var saved = null;
+      try { saved = JSON.parse(sessionStorage.getItem(FUNNEL_SCOPE) || "null"); } catch (error) {}
+      if (!explicitlyTagged && saved && /^[a-f0-9]{64}$/.test(saved.key || "") && typeof saved.source === "string") {
+        // Subsequent untagged navigation retains acquisition evidence for tap
+        // intent, without counting another arrival for the same visit.
+        funnelScope = Promise.resolve(saved);
+        return;
+      }
+      var material = direct.id ? "click:" + direct.id : "session:" + sessionToken() + ":" + direct.source;
+      funnelScope = window.crypto.subtle.digest("SHA-256", new window.TextEncoder().encode("dca-funnel-v1:" + material)).then(function (hash) {
+        var scope = { source: direct.source, paid: direct.paid, key: hex(new Uint8Array(hash)) };
+        try { sessionStorage.setItem(FUNNEL_SCOPE, JSON.stringify(scope)); } catch (error) {}
+        if (explicitlyTagged && scope.paid) trackPrivateFunnel("paid_arrival", scope);
+        return scope;
+      }).catch(function () { return null; });
+    } catch (error) {}
+  }
+
   function trackPhoneClicks() {
     document.addEventListener("click", function (event) {
       var link = event.target && event.target.closest ? event.target.closest('a[href^="tel:"]') : null;
       if (!link) return;
+
+      // A trusted browser tap is contact intent only; this endpoint cannot
+      // create a lead or send any ad conversion. Preserve existing ad tags.
+      if (event.isTrusted && funnelScope) {
+        funnelScope.then(function (scope) { trackPrivateFunnel("phone_tap", scope); }).catch(function () {});
+      }
 
       var number = String(link.getAttribute("href") || "").replace(/[^0-9]/g, "");
       var params = marketingParams({
@@ -357,6 +470,7 @@
     );
   }
 
+  setupPrivateFunnel();
   trackPhoneClicks();
   installCarpetDepositFunnel();
 

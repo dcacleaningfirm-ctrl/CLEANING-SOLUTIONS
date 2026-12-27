@@ -112,13 +112,31 @@ export default async (req: Request, _context: Context) => {
     union all select source_key,'complete' from milestones,boundaries where price_cents>0 and status='completed' and net>=price_cents and completed_at between start_at and end_at
     union all select source_key,'capture-complete' from milestones,boundaries where price_cents>0 and status='completed' and net>=price_cents and confirmed_capture_net>=price_cents and completed_at between start_at and end_at
   ) weekly_events`).groupBy(sql`source_key`).orderBy(sql`source_key`);
-  const [sources, campaignRows, weekly] = await Promise.all([aggregate(sourceKey), aggregate(campaignKey,true), weeklyQuery]);
+  // Keep measurement independent of the revenue ledger: a page view/tel tap
+  // is not a lead, customer, job or conversion. Calls are signed provider
+  // arrivals only, not all Google Voice calls or proof they came from an ad.
+  // A failed/missing measurement table must not hide the existing scorecard.
+  const funnelQuery = db.select({
+    source: sql<string>`source`,
+    paidArrivals: sql<number>`count(*) filter (where kind='paid_arrival')::int`,
+    phoneTaps: sql<number>`count(*) filter (where kind='phone_tap')::int`,
+    incomingCalls: sql<number>`count(*) filter (where kind='verified_incoming_call')::int`
+  }).from(sql`source_funnel_events`)
+    .where(sql`recorded_at between
+      (date_trunc('week', now() at time zone 'America/New_York') at time zone 'America/New_York') and now()`)
+    .groupBy(sql`source`).orderBy(sql`source`);
+  const funnel = Promise.resolve().then(async () => ({
+    available: true,
+    weekly: await funnelQuery
+  })).catch(() => ({ available: false, weekly: [] }));
+  const [sources, campaignRows, weekly, funnelEvidence] = await Promise.all([aggregate(sourceKey), aggregate(campaignKey,true), weeklyQuery, funnel]);
 
   return json({
     periodDays: PERIOD_DAYS,
     since: since.toISOString(),
     sources,
     weekly,
+    funnelEvidence,
     coverage:{payments:"recorded ledger provisional; conflicting receipt identities excluded; legacy/manual capture evidence incomplete",spend:"unavailable",calls:"incomplete",verifiedCapture:"strictly recorded confirmed capture rows only (secure-link and staff); not a fresh provider reconciliation"},
     campaigns: campaignRows
   });

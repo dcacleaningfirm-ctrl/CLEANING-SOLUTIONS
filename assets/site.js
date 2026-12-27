@@ -471,8 +471,30 @@
   function writeDraft(draft) {
     try {
       window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      return true;
     } catch (error) {
       /* Nothing to do — the review step still collects anything re-entered. */
+      return false;
+    }
+  }
+
+  /* The dryer vent service-page link selects exactly that treatment once.
+     Preserve any existing estimate (including the bundled rate) and let the
+     customer deselect it. Consume only this service parameter after saving;
+     otherwise a reload or Clear my selections could silently add it again.
+     Never discard the marketing query parameters or create a booking here. */
+  function applyDryerVentEntry(form, draft) {
+    if (!form.querySelector("input[type='checkbox'][data-treatment='dryerVent']")) return;
+    try {
+      var url = new URL(window.location.href);
+      if (url.searchParams.get("service") !== "dryer-vent") return;
+      if (draft.treatments.indexOf("dryerVent") === -1) draft.treatments.push("dryerVent");
+      if (writeDraft(draft)) {
+        url.searchParams.delete("service");
+        window.history.replaceState(window.history.state, "", url.href);
+      }
+    } catch (error) {
+      /* A blocked storage/history operation must not prevent a regular estimate. */
     }
   }
 
@@ -613,6 +635,10 @@
     });
 
     /* The dryer vent add-on card shows whichever of the two rates applies. */
+    document.querySelectorAll("[data-dryer-vent-selected]").forEach(function (element) {
+      element.hidden = draft.treatments.indexOf("dryerVent") === -1;
+    });
+
     document.querySelectorAll("[data-dryer-vent-price]").forEach(function (element) {
       element.textContent = formatPrice(dryerVentItem(draft).price);
     });
@@ -690,6 +716,7 @@
     if (!form || !pricing) return;
 
     var draft = readDraft();
+    applyDryerVentEntry(form, draft);
     restoreStep(form, draft);
     renderSummary(draft);
 

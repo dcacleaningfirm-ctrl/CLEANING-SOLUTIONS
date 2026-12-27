@@ -1,4 +1,4 @@
-import type { Config } from "@netlify/functions";
+import type { Config, Context } from "@netlify/functions";
 import { getStore } from "@netlify/blobs";
 import { eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
@@ -10,7 +10,7 @@ import { validTwilioSignature, publicWebhookUrl, twiml, say } from "../../lib/tw
 const reply = (value: unknown, status = 200) => Response.json(value, {status, headers:{"Cache-Control":"no-store"}});
 const unavailable = () => twiml(say("The DCA Pro office line is unavailable.") + "<Hangup/>");
 
-export default async (req: Request) => {
+export default async (req: Request, context: Context) => {
   const line = officeLine();
   if (req.method !== "POST") return reply({error:"POST required"}, 405);
   const active = async () => {
@@ -26,6 +26,15 @@ export default async (req: Request) => {
     const secret = process.env.TWILIO_AUTH_TOKEN || "";
     if (!validTwilioSignature(publicWebhookUrl(req, "/api/office-iphone"), params, req.headers.get("x-twilio-signature") || "", secret)) return twiml("<Hangup/>",403);
     if (!line || params.get("AccountSid") !== process.env.TWILIO_ACCOUNT_SID || params.get("To") !== line.number || params.get("Direction") !== "inbound") return twiml("<Hangup/>",403);
+    // Same provider CallSid dedupe as the automated receptionist; count the
+    // signed incoming attempt even if this iPhone is offline, not an answered
+    // call. Never delay or change the existing call routing.
+    if (typeof context?.waitUntil === "function") context.waitUntil(Promise.resolve().then(async () => {
+      const { verifiedIncomingCall, recordSourceFunnelEvent, isPrimaryFunnelSite } = await import("../../lib/source-funnel.js");
+      if (!isPrimaryFunnelSite(context)) return;
+      const event = verifiedIncomingCall(params.get("CallSid") || "", params.get("Direction"));
+      if (event) await recordSourceFunnelEvent(event);
+    }).catch(() => console.warn("Incoming office call measurement unavailable")));
     if (!(await active()) || await store().get(line.identity) !== "available") return unavailable();
     return twiml(`<Dial timeout="25" answerOnBridge="true"><Client>${line.identity}</Client></Dial><Hangup/>`);
   }
