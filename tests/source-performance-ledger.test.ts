@@ -84,6 +84,13 @@ insert into payments values
     assert.equal(gv.weekly.find((x:any)=>x.key==="Phone call — ad source unconfirmed").completedPaid,0);
     assert.equal(sum(gv.weekly,"completedPaid"),2);
     assert.equal(sum(gv.funnelEvidence.weekly,"incomingCalls"),1);
+    await pg.exec(`insert into leads values
+      (10,null,'website','square-contact','{"utm_source":"square","utm_campaign":"square_legacy_commercial"}','square_legacy_commercial',null,now()),
+      (11,null,'website','square-deposit','{"attribution":{"utm_source":"square","utm_campaign":"square_legacy_commercial"}}','square_legacy_commercial',null,now());`);
+    const sqResponse=await handler(new Request("https://example.test/api/source-performance"),{} as any);
+    const sq=await sqResponse.json();
+    assert.equal(sq.weekly.find((x:any)=>x.key==="square").requests,2);
+    assert.equal(sq.weekly.find((x:any)=>x.key==="square").completedPaid,0);
     await pg.exec("drop table source_funnel_events");
     const legacy=await handler(new Request("https://example.test/api/source-performance"),{} as any);
     assert.equal(legacy.status,200);

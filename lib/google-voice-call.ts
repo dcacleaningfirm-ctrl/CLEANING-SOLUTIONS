@@ -16,7 +16,7 @@ export const GV_SOURCES = [
   ["nextdoor","Nextdoor"],
   ["erik_marketing","Erik Marketing"],
   ["chatgpt","ChatGPT"],
-  ["website","Website"],
+  ["website","Website"],["square","Square turnover site"],
   ["customer_referral","Customer referral"],
   ["other","Other — described in evidence"]
 ] as const;

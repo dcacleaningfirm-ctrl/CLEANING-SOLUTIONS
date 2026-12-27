@@ -24,7 +24,19 @@ registerHooks({
   }
 });
 
-const { classifyServiceArea, quickEstimateAdapter } = await import("../lib/lead-intake.ts");
+const { classifyServiceArea, quickEstimateAdapter, adapterForForm } = await import("../lib/lead-intake.ts");
+
+test("Turnover contact referrals preserve Square tags and requested service without changing website intake", () => {
+  const adapt = adapterForForm("contact")!;
+  const draft = adapt({name:"Test Visitor", phone:"4045550123", service:"vacant-unit-turnover",
+    message:"Test inquiry only", utm_source:"square", utm_campaign:"square_legacy_commercial"}, {sourceRef:"square-contact-test"});
+  assert.equal(draft.source,"website");
+  assert.equal(draft.campaign,"square_legacy_commercial");
+  assert.equal(draft.service,"vacant-unit-turnover");
+  assert.equal((draft.raw as any).utm_source,"square");
+  assert.equal(adapt({name:"Test BBB",utm_source:"bbb"},{}).source,"bbb");
+});
+
 
 test("MOVE249 preserves the complete move-cleaning submission", () => {
   const submittedAt = new Date("2026-08-18T18:00:00.000Z");

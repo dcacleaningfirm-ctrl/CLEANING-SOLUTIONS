@@ -3580,7 +3580,12 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       // Everything except the status chips, so the count on each chip says how
       // many requests that chip would show under the filters already in force.
       const base: Array<SQL | undefined> = [];
-      if (source === "phone") base.push(sql`(${leads.source} = 'phone' or ${leads.formName} = 'manual-call' or ${leads.formName} = 'verified-google-voice-call')`);
+      // Keep transport as website/phone for existing workflows; label a Square
+      // referral only from an explicit captured tag.
+      const squareReferral = sql<boolean>`(${leads.source} = 'website' and
+        lower(coalesce(nullif(${leads.raw}->'attribution'->>'utm_source',''), ${leads.raw}->>'utm_source')) = 'square')`;
+      if (source === "square") base.push(squareReferral);
+      else if (source === "phone") base.push(sql`(${leads.source} = 'phone' or ${leads.formName} = 'manual-call' or ${leads.formName} = 'verified-google-voice-call')`);
       else if (source === "meta_lead_ads") base.push(sql`(${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads')`);
       else if (source === "customer_sms") base.push(sql`(${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms')`);
       else if (source && LEAD_SOURCE_VALUES.includes(source)) base.push(eq(leads.source, source));
@@ -3650,6 +3655,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
           jobId: leads.jobId,
           source: leads.source,
           sourceRef: leads.sourceRef,
+          squareReferral,
           googleVoiceSource: sql<string | null>`case when ${leads.sourceRef} like 'gv-office:%' then ${leads.raw}->'googleVoiceCall'->>'source' else null end`,
           status: leads.status,
           campaign: leads.campaign,
@@ -3714,7 +3720,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         matchingTotal: statusFilter ? byStatus[status] || 0 : total,
         leads: rows.map((row) => ({
           ...row,
-          sourceLabel: isOfficeCall(row.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === row.googleVoiceSource)?.[1] || "Unknown") : leadSourceLabel(row.source, row.sourceRef),
+          sourceLabel: isOfficeCall(row.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === row.googleVoiceSource)?.[1] || "Unknown") : row.squareReferral ? "Square turnover website" : leadSourceLabel(row.source, row.sourceRef),
           statusLabel: leadStatusLabel(row.status),
           customerNotes: routingNotes(row),
           serviceAreaZone: serviceAreaZone(row),
@@ -3726,6 +3732,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         services: serviceRows.map((r) => r.value).filter(Boolean),
         promotions: promoRows.map((r) => r.value).filter(Boolean),
         sources: LEAD_SOURCES,
+        filterSources: [...LEAD_SOURCES, { value: "square", label: "Square turnover website" }],
         statuses: LEAD_STATUSES,
         openFailures: openFailures?.count || 0
       });
@@ -4200,7 +4207,9 @@ async function loadLead(id: number) {
       service: lead.lead.promotionCode === "GROW-DUCTS" && lead.lead.service === "Add-on treatments"
         ? lead.lead.promotionName || lead.lead.service : lead.lead.service,
       assignedName: lead.assignedName,
-      sourceLabel: isOfficeCall(lead.lead.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === (lead.lead.raw as any)?.googleVoiceCall?.source)?.[1] || "Unknown") : leadSourceLabel(lead.lead.source, lead.lead.sourceRef),
+      sourceLabel: isOfficeCall(lead.lead.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === (lead.lead.raw as any)?.googleVoiceCall?.source)?.[1] || "Unknown") :
+        lead.lead.source === "website" && String((lead.lead.raw as any)?.attribution?.utm_source || (lead.lead.raw as any)?.utm_source || "").toLowerCase() === "square" ?
+          "Square turnover website" : leadSourceLabel(lead.lead.source, lead.lead.sourceRef),
       statusLabel: leadStatusLabel(lead.lead.status),
       customerNotes: routingNotes(lead.lead),
       serviceAreaZone: serviceAreaZone(lead.lead),
