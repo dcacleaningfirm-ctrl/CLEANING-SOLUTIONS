@@ -66,11 +66,29 @@ insert into payments values
     assert.equal(sum(data.sources,"revenueCents"),10000);
     assert.equal(data.weekly.find((x:any)=>x.key==="unknown — conflicting attribution").requests,1);
     assert.equal(data.weekly.find((x:any)=>x.key==="unknown — conflicting attribution").completedPaid,0);
+    // One actual office-checked inquiry with evidence and a linked paid job;
+    // an unknown-source missed inquiry must not become a paid ad conversion.
+    await pg.exec(`
+      insert into jobs values (6,6,'phone','completed',12000,now(),now());
+      insert into payments values (8,6,6,'clover','GV1',12000,'paid','Staff card payment verified through Clover. Reference GV1',now());
+      insert into leads values
+      (8,6,'phone','gv-office:'||repeat('a',64),'{"googleVoiceCall":{"provider":"google_voice_manual","source":"bbb","evidenceKind":"caller_stated","evidenceRef":"caller stated BBB"}}',null,null,now()),
+      (9,null,'phone','gv-office:'||repeat('b',64),'{"googleVoiceCall":{"provider":"google_voice_manual","source":"meta","evidenceKind":"unknown"}}',null,null,now());
+    `);
+    const gvResponse=await handler(new Request("https://example.test/api/source-performance"),{} as any);
+    assert.equal(gvResponse.status,200);
+    const gv=await gvResponse.json();
+    assert.equal(gv.googleVoiceCalls.find((x:any)=>x.source==="bbb").calls,1);
+    assert.equal(gv.googleVoiceCalls.find((x:any)=>x.source==="Phone call — ad source unconfirmed").calls,1);
+    assert.equal(gv.weekly.find((x:any)=>x.key==="bbb").completedPaid,1);
+    assert.equal(gv.weekly.find((x:any)=>x.key==="Phone call — ad source unconfirmed").completedPaid,0);
+    assert.equal(sum(gv.weekly,"completedPaid"),2);
+    assert.equal(sum(gv.funnelEvidence.weekly,"incomingCalls"),1);
     await pg.exec("drop table source_funnel_events");
     const legacy=await handler(new Request("https://example.test/api/source-performance"),{} as any);
     assert.equal(legacy.status,200);
     const legacyData=await legacy.json();
     assert.deepEqual(legacyData.funnelEvidence,{available:false,weekly:[]});
-    assert.equal(sum(legacyData.weekly,"completedPaid"),1);
+    assert.equal(sum(legacyData.weekly,"completedPaid"),2);
   } finally { await pg.close(); }
 });

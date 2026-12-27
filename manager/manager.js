@@ -1206,7 +1206,7 @@
     return (
       '<div class="card lead-filters" id="lead-filters">' +
       '<div class="row-between"><div><p class="dash-kicker">INBOX</p><h1 class="lead-inbox-title">Leads &amp; calls</h1></div>' +
-      '<button type="button" class="btn btn-primary btn-sm" id="lead-add">Log a request</button></div>' +
+      '<div class="btn-row"><button type="button" class="btn btn-primary btn-sm" id="lead-voice-add" hidden>Log verified Voice call</button><button type="button" class="btn btn-ghost btn-sm" id="lead-add">Log a request</button></div></div>' +
       '<div class="lead-inbox-controls">' +
       '<div class="chips" role="group" aria-label="Inbox view">' +
       '<button class="chip" type="button" id="lf-inbox-all" aria-pressed="true">All leads</button>' +
@@ -1217,7 +1217,7 @@
       'placeholder="Name, phone, email, promo…" value="' + esc(f.q) + '" /></label></div>' +
       '<p id="lf-call-help" class="lead-inbox-note" hidden>Calls already logged in DCA Pro appear here. ' +
       '<a href="https://voice.google.com/" target="_blank" rel="noopener noreferrer">Open Google Voice call history</a> ' +
-      'to check the office line, then use Log a call to save a follow-up.</p>' +
+      'to check the office line, then log a verified incoming service inquiry. Ordinary calls can still be noted separately. No automatic Google Voice sync.</p>' +
       '<details class="lead-inbox-filters"><summary>Filters</summary><div class="filter-grid">' +
       '<label class="field"><span>Lead source</span><select id="lf-source"></select></label>' +
       '<label class="field"><span>Service</span><select id="lf-service"></select></label>' +
@@ -1242,7 +1242,8 @@
       button.setAttribute("aria-pressed", String(entry[1]));
     });
     document.getElementById("lf-call-help").hidden = !calls;
-    document.getElementById("lead-add").textContent = calls ? "Log a call" : "Log a request";
+    document.getElementById("lead-add").textContent = calls ? "Log other call" : "Log a request";
+    document.getElementById("lead-voice-add").hidden = !calls;
   }
 
   function wireLeadFilters() {
@@ -1282,6 +1283,9 @@
     });
     document.getElementById("lead-add").addEventListener("click", function () {
       openLeadForm(state.leadFilters.source === "phone");
+    });
+    document.getElementById("lead-voice-add").addEventListener("click", function () {
+      openLeadForm(true, true);
     });
   }
 
@@ -1492,13 +1496,46 @@
   // A request taken by hand: a phone call, a walk-in, a note left on the desk.
   // It goes into the same table the website writes into, so it dedupes against
   // the same customers and converts to a job the same way.
-  function openLeadForm(callMode) {
+  function googleVoiceSources() {
+    return [["phone","Unknown — phone call"],["google_business","Google Business Profile"],["bbb","BBB / BBB-managed ads"],
+      ["google_ads","Google Ads (other)"],["meta","Facebook / Instagram"],["citylocal","CityLocal"],
+      ["ceohero","CEOHero / LeadLove"],["goodzer","Goodzer"],["nextdoor","Nextdoor"],["erik_marketing","Erik Marketing"],
+      ["chatgpt","ChatGPT"],["website","Website"],["customer_referral","Customer referral"],["other","Other — describe evidence"]];
+  }
+  function editVoiceSource(l) {
+    var e = l.raw.googleVoiceCall;
+    openModal("Update call source evidence",
+      '<p class="hint">Choose Unknown if the actual acquisition source is not confirmed. This is internal reporting, not an ad-platform conversion.</p>' +
+      '<label class="field"><span>Acquisition source</span><select id="gv-edit-source">' + googleVoiceSources().map(function(p){
+        return '<option value="' + p[0] + '"' + (p[0] === e.source ? " selected" : "") + '>' + esc(p[1]) + '</option>';
+      }).join("") + '</select></label>' +
+      '<label class="field"><span>Evidence type</span><select id="gv-edit-kind">' + [["","Unknown"],["caller_stated","Caller stated"],["campaign_record","Matching campaign record"],["referral_record","Documented referral"]].map(function(p){
+        return '<option value="' + p[0] + '"' + (p[0] === e.evidenceKind ? " selected" : "") + '>' + esc(p[1]) + '</option>';
+      }).join("") + '</select></label>' +
+      '<label class="field"><span>Evidence reference</span><input id="gv-edit-ref" maxlength="240" value="' + esc(e.evidenceRef || "") + '" /></label>',
+      function(){return api("leads/" + l.id + "/voice-source",{method:"PATCH",body:{googleVoiceSource:val("gv-edit-source"),googleVoiceEvidenceKind:val("gv-edit-kind"),googleVoiceEvidenceRef:val("gv-edit-ref")}})
+        .then(function(data){renderLeadDrawer(data);refreshAfterLeadChange();return "Source evidence updated.";});});
+  }
+
+  function openLeadForm(callMode, verifiedVoice) {
     var sources = (state.leadVocab && state.leadVocab.sources) || [
       { value: "phone", label: "Phone call" }
     ];
+    var gvSources = googleVoiceSources();
+    var voiceFields = '<p class="hint">Check the <a href="https://voice.google.com/" target="_blank" rel="noopener noreferrer">official Google Voice call history</a> for the DCA office line (470) 485-3123. Log incoming service inquiries only, not spam or repeated follow-up calls.</p>' +
+      '<label class="field"><span>Actual call date and time (displayed local time)</span><input id="nl-voice-at" type="datetime-local" required /></label>' +
+      '<p class="hint">Use the time shown in your local Voice history (' + esc(Intl.DateTimeFormat().resolvedOptions().timeZone || "device time zone") + '). A same-number call within one minute requires review.</p>' +
+      '<label class="field"><span>Acquisition source</span><select id="nl-voice-source">' +
+      gvSources.map(function(p){return '<option value="' + p[0] + '">' + esc(p[1]) + '</option>';}).join("") + '</select></label>' +
+      '<label class="field"><span>Source evidence (leave unknown when unverified)</span><select id="nl-voice-evidence"><option value="">Unknown</option><option value="caller_stated">Caller stated where they found us</option><option value="campaign_record">Matching campaign call record</option><option value="referral_record">Documented referral</option></select></label>' +
+      '<label class="field"><span>Short evidence reference (not sensitive details)</span><input id="nl-voice-ref" maxlength="240" placeholder="e.g. Caller said BBB; confirmed during call" /></label>' +
+      '<label class="field"><span>Existing customer ID (optional; confirmed name and number required)</span><input id="nl-voice-customer" type="number" min="1" step="1" /></label>' +
+      '<label class="field"><span>Existing unlinked phone job ID (optional)</span><input id="nl-voice-job" type="number" min="1" step="1" /></label>' +
+      '<label class="field"><span><input id="nl-voice-identity" type="checkbox" /> I independently confirmed the customer and job if entered.</span></label>' +
+      '<label class="field"><span><input id="nl-voice-checked" type="checkbox" /> I checked this incoming service inquiry on the DCA office Google Voice history.</span></label>';
     openModal(
-      callMode === true ? "Log a call" : "Log a request",
-      '<label class="field"><span>Marketing source (only when confirmed)</span><select id="nl-source">' +
+      verifiedVoice ? "Log verified Google Voice call" : callMode === true ? "Log a call" : "Log a request",
+      (verifiedVoice ? voiceFields : '<label class="field"><span>Marketing source (only when confirmed)</span><select id="nl-source">' +
         sources
           .map(function (s) {
             return (
@@ -1507,7 +1544,7 @@
             );
           })
           .join("") +
-        "</select></label>" +
+        "</select></label>") +
         '<div class="booking-fields">' +
         '<label class="field"><span>Customer name (if known)</span><input id="nl-name" maxlength="120" /></label>' +
         '<label class="field"><span>Phone</span><input id="nl-phone" type="tel" maxlength="30" placeholder="(404) 555-0134" /></label>' +
@@ -1523,11 +1560,11 @@
         '<label class="field"><span>Requested time</span><input id="nl-time" maxlength="80" placeholder="Morning, after 3pm…" /></label>' +
         "</div>" +
         '<label class="field"><span>What the customer said</span><textarea id="nl-notes" maxlength="2000" rows="3"></textarea></label>' +
-        '<p class="hint">This creates the customer if they are new, or files the request against the ' +
-        "account they already have. Nothing is scheduled or charged until you book it.</p>",
+        (verifiedVoice ? '<p class="hint">Nothing is charged or scheduled. The caller is never linked by number alone; verify customer identity before booking. If the job already has a lead, update that lead instead.</p>' :
+        '<p class="hint">This creates the customer if they are new, or files the request against the account they already have. Nothing is scheduled or charged until you book it.</p>'),
       function () {
         var body = {
-          source: val("nl-source"),
+          source: verifiedVoice ? "phone" : val("nl-source"),
           callMode: callMode === true,
           customerName: val("nl-name"),
           phone: val("nl-phone"),
@@ -1547,10 +1584,29 @@
         if (!body.phone && !body.email) {
           throw new Error("Enter a phone number or an email so somebody can call them back");
         }
+        if (verifiedVoice) {
+          var actual = new Date(val("nl-voice-at"));
+          if (!Number.isFinite(actual.getTime())) throw new Error("Enter the actual call timestamp.");
+          if (!document.getElementById("nl-voice-checked").checked) throw new Error("Confirm the incoming inquiry in Google Voice.");
+          body.googleVoiceChecked = true;
+          body.callAt = actual.toISOString();
+          body.googleVoiceSource = val("nl-voice-source");
+          body.googleVoiceEvidenceKind = val("nl-voice-evidence");
+          body.googleVoiceEvidenceRef = val("nl-voice-ref");
+          body.verifiedCustomerId = val("nl-voice-customer") || null;
+          body.verifiedJobId = val("nl-voice-job") || null;
+          body.identityChecked = document.getElementById("nl-voice-identity").checked;
+        }
         return api("leads", { method: "POST", body: body }).then(function (data) {
           loadLeadList();
           openLead(data.lead.id);
           return "Request logged for " + data.lead.customerName + ".";
+        }).catch(function(e){
+          if (verifiedVoice && e.status === 409 && e.data && e.data.leadId) {
+            closeModal(); openLead(e.data.leadId); toast(e.message);
+            return "Existing call opened; no duplicate recorded.";
+          }
+          throw e;
         });
       }
     );
@@ -1638,6 +1694,9 @@
       "</dd>" +
       (l.contactMethod ? "<dt>Best contact</dt><dd>" + esc(l.contactMethod) + "</dd>" : "") +
       "<dt>Submitted</dt><dd>" + fmtDate(l.submittedAt) + "</dd>" +
+      (l.raw && l.raw.googleVoiceCall && /^gv-office:/.test(l.sourceRef || "") ?
+        "<dt>Call source evidence</dt><dd>" + esc(l.raw.googleVoiceCall.evidenceKind || "unknown") + " · " +
+        esc(l.raw.googleVoiceCall.evidenceRef || "Source unknown") + ' (office-checked) <button type="button" class="btn btn-ghost btn-sm" id="l-voice-source">Update source</button></dd>' : "") +
       (l.lastContactedAt ? "<dt>Last contacted</dt><dd>" + fmtDate(l.lastContactedAt) + "</dd>" : "") +
       (l.nextFollowUpAt ? "<dt>Next follow-up</dt><dd>" + fmtDate(l.nextFollowUpAt) + "</dd>" : "") +
       "</dl>" +
@@ -1665,6 +1724,8 @@
       '<form class="note-form" id="l-note"><input type="text" id="l-note-input" placeholder="Add a note…" maxlength="500" /><button class="btn btn-primary btn-sm" type="submit">Add</button></form>' +
       leadFeed(data.events);
 
+    var voiceSourceButton = document.getElementById("l-voice-source");
+    if (voiceSourceButton) voiceSourceButton.addEventListener("click",function(){editVoiceSource(l);});
     document.getElementById("l-status").addEventListener("change", function () {
       patchLead(l.id, { status: this.value });
     });
@@ -1777,6 +1838,7 @@
     }).join("");
     var wanted = /^\d{4}-\d{2}-\d{2}$/.test(String(l.requestedDate || "")) ? l.requestedDate : "";
     var place = [l.address, l.city, l.state, l.zip].filter(Boolean).join(", ");
+    var needsVoiceIdentity = /^gv-office:[a-f0-9]{64}$/.test(l.sourceRef || "") && !l.customerId;
 
     openModal(
       "Book " + l.customerName,
@@ -1790,6 +1852,10 @@
         '<label class="field"><span>Length</span><select id="cv-duration">' + durationOptions + "</select></label>" +
         '<label class="field"><span>Crew</span><select id="cv-crew">' + crewOptions + "</select></label>" +
         "</div>" +
+        (needsVoiceIdentity ? '<div class="card"><p class="hint">Verify the caller against the Customers directory before booking. No match by phone alone.</p>' +
+          '<label class="field"><span>Confirmed customer name</span><input id="cv-voice-name" maxlength="120" value="' + esc(l.customerName === l.phone ? "" : l.customerName) + '" /></label>' +
+          '<label class="field"><span>Existing customer ID (if confirmed)</span><input id="cv-voice-customer" type="number" min="1" step="1" /></label>' +
+          '<label class="field"><span><input type="checkbox" id="cv-voice-confirm" /> I checked their identity and the customer directory. If ID is blank this is a new customer.</span></label></div>' : "") +
         '<label class="field"><span>Address the crew is sent to</span><input id="cv-address" maxlength="200" value="' +
         esc(place) + '" /></label>' +
         '<label class="field"><span>Notes for the crew</span><textarea id="cv-notes" maxlength="2000" rows="3">' +
@@ -1816,6 +1882,13 @@
           address: val("cv-address"),
           notes: val("cv-notes")
         };
+        if (needsVoiceIdentity) {
+          if (!document.getElementById("cv-voice-confirm").checked || !val("cv-voice-name")) throw new Error("Confirm customer identity and name before booking.");
+          body.verifiedCustomerName = val("cv-voice-name");
+          body.verifiedCustomerId = val("cv-voice-customer") ? Number(val("cv-voice-customer")) : undefined;
+          body.identityChecked = true;
+          body.confirmNewCustomer = !body.verifiedCustomerId;
+        }
         return convertLead(l.id, body);
       }
     );

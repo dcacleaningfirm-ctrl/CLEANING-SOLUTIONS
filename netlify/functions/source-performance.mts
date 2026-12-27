@@ -31,7 +31,15 @@ export default async (req: Request, _context: Context) => {
   }
 
   const since = new Date(Date.now() - PERIOD_DAYS * 86400000);
+  const verifiedVoiceRef = sql`${leads.sourceRef} ~ '^gv-office:[a-f0-9]{64}$' and ${leads.raw}->'googleVoiceCall'->>'provider' = 'google_voice_manual'`;
+  const verifiedVoiceSource = sql<string>`case
+    when ${verifiedVoiceRef} and ${leads.raw}->'googleVoiceCall'->>'evidenceKind' in ('caller_stated','campaign_record','referral_record')
+      and nullif(trim(${leads.raw}->'googleVoiceCall'->>'evidenceRef'),'') is not null
+      and ${leads.raw}->'googleVoiceCall'->>'source' in ('google_business','bbb','google_ads','meta','citylocal','ceohero','goodzer','nextdoor','erik_marketing','chatgpt','website','customer_referral','other')
+      then ${leads.raw}->'googleVoiceCall'->>'source'
+    else 'Phone call — ad source unconfirmed' end`;
   const sourceKey = sql<string>`case
+    when ${verifiedVoiceRef} then ${verifiedVoiceSource}
     when ${leads.source} = 'erik_marketing' then 'Erik Marketing'
     when ${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads' then 'Facebook / Instagram Lead Ads'
     when ${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms' then 'Customer text reply'
@@ -129,7 +137,14 @@ export default async (req: Request, _context: Context) => {
     available: true,
     weekly: await funnelQuery
   })).catch(() => ({ available: false, weekly: [] }));
-  const [sources, campaignRows, weekly, funnelEvidence] = await Promise.all([aggregate(sourceKey), aggregate(campaignKey,true), weeklyQuery, funnel]);
+  const voiceEvidence = db.select({
+    source: verifiedVoiceSource,
+    calls: sql<number>`count(distinct ${leads.sourceRef})::int`
+  }).from(leads)
+    .where(sql`${verifiedVoiceRef} and ${leads.submittedAt} between
+      (date_trunc('week',now() at time zone 'America/New_York') at time zone 'America/New_York' at time zone 'UTC') and now() at time zone 'UTC'`)
+    .groupBy(verifiedVoiceSource).orderBy(verifiedVoiceSource);
+  const [sources, campaignRows, weekly, funnelEvidence, googleVoiceCalls] = await Promise.all([aggregate(sourceKey), aggregate(campaignKey,true), weeklyQuery, funnel,voiceEvidence]);
 
   return json({
     periodDays: PERIOD_DAYS,
@@ -137,6 +152,7 @@ export default async (req: Request, _context: Context) => {
     sources,
     weekly,
     funnelEvidence,
+    googleVoiceCalls,
     coverage:{payments:"recorded ledger provisional; conflicting receipt identities excluded; legacy/manual capture evidence incomplete",spend:"unavailable",calls:"incomplete",verifiedCapture:"strictly recorded confirmed capture rows only (secure-link and staff); not a fresh provider reconciliation"},
     campaigns: campaignRows
   });

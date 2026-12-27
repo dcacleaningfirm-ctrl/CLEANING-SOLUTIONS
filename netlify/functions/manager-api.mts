@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { storeOfficeCall } from "../../lib/google-voice-call-store.js";
+import { GV_CALL_FORM, GV_CALL_PREFIX, GV_SOURCES, isOfficeCall, matchesOfficeCustomer, readOfficeCall, readOfficeCallSource } from "../../lib/google-voice-call.js";
 import { alertJobAssignment, queueOfficeRecordedPaymentAlert, queueOwnerActivity } from "../../lib/owner-push.js";
 import { ownerMutationActivity } from "../../lib/owner-activity.js";
 import { createInvoicePaymentLink, prepareInvoiceAttempt, recordInvoicePayment, recordInvoicePaymentFailure } from "../../lib/invoice-payment.js";
@@ -3578,7 +3580,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       // Everything except the status chips, so the count on each chip says how
       // many requests that chip would show under the filters already in force.
       const base: Array<SQL | undefined> = [];
-      if (source === "phone") base.push(sql`(${leads.source} = 'phone' or ${leads.formName} = 'manual-call')`);
+      if (source === "phone") base.push(sql`(${leads.source} = 'phone' or ${leads.formName} = 'manual-call' or ${leads.formName} = 'verified-google-voice-call')`);
       else if (source === "meta_lead_ads") base.push(sql`(${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads')`);
       else if (source === "customer_sms") base.push(sql`(${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms')`);
       else if (source && LEAD_SOURCE_VALUES.includes(source)) base.push(eq(leads.source, source));
@@ -3648,6 +3650,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
           jobId: leads.jobId,
           source: leads.source,
           sourceRef: leads.sourceRef,
+          googleVoiceSource: sql<string | null>`case when ${leads.sourceRef} like 'gv-office:%' then ${leads.raw}->'googleVoiceCall'->>'source' else null end`,
           status: leads.status,
           campaign: leads.campaign,
           customerName: leads.customerName,
@@ -3711,7 +3714,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         matchingTotal: statusFilter ? byStatus[status] || 0 : total,
         leads: rows.map((row) => ({
           ...row,
-          sourceLabel: leadSourceLabel(row.source, row.sourceRef),
+          sourceLabel: isOfficeCall(row.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === row.googleVoiceSource)?.[1] || "Unknown") : leadSourceLabel(row.source, row.sourceRef),
           statusLabel: leadStatusLabel(row.status),
           customerNotes: routingNotes(row),
           serviceAreaZone: serviceAreaZone(row),
@@ -3734,6 +3737,26 @@ const handleManagerRequest = async (req: Request, context: Context) => {
     if (path === "leads" && method === "POST") {
       if (!allows("leads")) return denied("the request queue");
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      if (body.googleVoiceChecked === true) {
+        let call: ReturnType<typeof readOfficeCall>;
+        try { call = readOfficeCall(body); } catch (e) {
+          return json({ error: e instanceof Error ? e.message : "Check the call details." }, { status: 400 });
+        }
+        const draft = genericAdapter(body, { source: "phone", sourceRef: call.sourceRef, submittedAt: call.callAt });
+        const customerId = body.verifiedCustomerId ? Number(body.verifiedCustomerId) : null;
+        const jobId = body.verifiedJobId ? Number(body.verifiedJobId) : null;
+        if ((customerId !== null && (!Number.isSafeInteger(customerId) || customerId < 1)) ||
+            (jobId !== null && (!Number.isSafeInteger(jobId) || jobId < 1 || !customerId)))
+          return json({ error: "Use an existing verified customer ID and job ID, or leave them blank." }, { status: 400 });
+        if ((customerId || jobId) && body.identityChecked !== true)
+          return json({ error: "Confirm the customer's identity independently of their phone number." }, { status: 400 });
+        const result = await storeOfficeCall(db,call,draft,body,customerId,jobId,account.id);
+        if (result.duplicate) return json({error:"A call from this number in that minute is already logged. Review that lead before creating another.",leadId:result.duplicate},{status:409});
+        if (result.error) return json({error:result.error},{status:400});
+        return json(await loadLead(result.id!),{status:201});
+      }
+      if (String(body.sourceRef || "").startsWith(GV_CALL_PREFIX) || body.formName === GV_CALL_FORM)
+        return json({error:"Use the verified Google Voice call intake for these records."},{status:400});
       const source = String(body.source || "phone").trim();
       if (!LEAD_SOURCE_VALUES.includes(source)) {
         return json({ error: "Choose where this request came from" }, { status: 400 });
@@ -3759,6 +3782,29 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       });
       console.log(`lead ${result.lead.id} added by employee ${account.id}`);
       return json(await loadLead(result.lead.id), { status: 201 });
+    }
+
+    const voiceSourceMatch = path.match(/^leads\/(\d+)\/voice-source$/);
+    if (voiceSourceMatch && method === "PATCH") {
+      if (!allows("leads")) return denied("the request queue");
+      const id = Number(voiceSourceMatch[1]);
+      const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      let evidence: ReturnType<typeof readOfficeCallSource>;
+      try { evidence = readOfficeCallSource(body); } catch(e) {
+        return json({error:e instanceof Error ? e.message : "Check source evidence."},{status:400});
+      }
+      const amended = await db.transaction(async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"gv-office-lead:" + id}))`);
+        const [row] = await tx.select({sourceRef:leads.sourceRef,raw:leads.raw}).from(leads).where(eq(leads.id,id)).limit(1);
+        const raw = row?.raw as {googleVoiceCall?:Record<string,unknown>} | undefined;
+        if (!row || !isOfficeCall(row.sourceRef) || raw?.googleVoiceCall?.provider !== "google_voice_manual") return false;
+        await tx.update(leads).set({raw:{...raw,googleVoiceCall:{...raw.googleVoiceCall,...evidence}},updatedAt:new Date()}).where(eq(leads.id,id));
+        await tx.insert(leadEvents).values({leadId:id,employeeId:account.id,kind:"note",
+          message:"Office updated acquisition evidence: " + (typeof raw.googleVoiceCall.source==="string" ? raw.googleVoiceCall.source : "phone") + " → " + evidence.source});
+        return true;
+      });
+      if (!amended) return json({error:"Verified Google Voice call not found."},{status:404});
+      return json(await loadLead(id));
     }
 
     const leadMatch = path.match(/^leads\/(\d+)$/);
@@ -3917,6 +3963,10 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         address?: string;
         notes?: string;
         force?: boolean;
+        verifiedCustomerId?: number;
+        verifiedCustomerName?: string;
+        confirmNewCustomer?: boolean;
+        identityChecked?: boolean;
       };
 
       const [lead] = await db.select().from(leads).where(eq(leads.id, id));
@@ -3963,6 +4013,20 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         const [found] = await db.select().from(customers).where(eq(customers.id, lead.customerId));
         customer = found || null;
       }
+      let verifiedName = lead.customerName;
+      if (isOfficeCall(lead.sourceRef) && !customer) {
+        verifiedName = String(body.verifiedCustomerName || "").trim().slice(0,120);
+        if (!body.identityChecked || !verifiedName || verifiedName === lead.phone)
+          return json({error:"Confirm the actual customer name and identity first."},{status:400});
+        if (body.verifiedCustomerId) {
+          const [verified] = await db.select().from(customers).where(eq(customers.id,Number(body.verifiedCustomerId))).limit(1);
+          if (!body.identityChecked || !verified || !matchesOfficeCustomer(verified,verifiedName,lead.phone))
+            return json({error:"Verify the customer ID, name and phone before linking."},{status:400});
+          customer = verified;
+        } else if (body.confirmNewCustomer !== true) {
+          return json({error:"Choose the confirmed existing customer, or confirm you checked the directory and this is a new customer."},{status:400});
+        }
+      }
       const serviceAddress = (body.address || "").trim() ||
         joinAddress({ address: lead.address || "", city: lead.city || "", state: lead.state || "", zip: lead.zip || "" }) ||
         joinAddress(customer);
@@ -3972,7 +4036,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         const [created] = await db
           .insert(customers)
           .values({
-            name: lead.customerName.slice(0, 120),
+            name: verifiedName.slice(0, 120),
             phone: lead.phone,
             email: lead.email,
             address: lead.address,
@@ -4046,7 +4110,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
 
       await db
         .update(leads)
-        .set({ jobId: job.id, status: "scheduled", updatedAt: new Date() })
+        .set({ jobId: job.id, customerId: customer.id, customerName:verifiedName, status: "scheduled", updatedAt: new Date() })
         .where(eq(leads.id, id));
 
       await db.insert(leadEvents).values([{
@@ -4136,7 +4200,7 @@ async function loadLead(id: number) {
       service: lead.lead.promotionCode === "GROW-DUCTS" && lead.lead.service === "Add-on treatments"
         ? lead.lead.promotionName || lead.lead.service : lead.lead.service,
       assignedName: lead.assignedName,
-      sourceLabel: leadSourceLabel(lead.lead.source, lead.lead.sourceRef),
+      sourceLabel: isOfficeCall(lead.lead.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === (lead.lead.raw as any)?.googleVoiceCall?.source)?.[1] || "Unknown") : leadSourceLabel(lead.lead.source, lead.lead.sourceRef),
       statusLabel: leadStatusLabel(lead.lead.status),
       customerNotes: routingNotes(lead.lead),
       serviceAreaZone: serviceAreaZone(lead.lead),

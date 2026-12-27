@@ -54,7 +54,8 @@ test("Calls mode queries phone leads and ignores a slower old all-leads response
   vm.runInContext("loadLeadList(3)", ctx);
   assert.equal(reqs[1], "leads?source=phone&page=3");
   assert.equal(attrs["lf-inbox-calls"], "true");
-  assert.equal(node("lead-add").textContent, "Log a call");
+  assert.equal(node("lead-add").textContent, "Log other call");
+  assert.equal(node("lead-voice-add").hidden,false);
   resolves[1]({...payload("LATEST PHONE LEAD"),page:3});
   await Promise.resolve();
   resolves[0](payload("STALE ALL LEAD"));

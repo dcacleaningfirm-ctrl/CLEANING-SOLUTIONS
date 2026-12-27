@@ -581,6 +581,7 @@ function normalizedEmail(raw: string | null | undefined): string | null {
 
 // The one way a request becomes a record. Every source ends up here.
 export async function ingestLead(draft: DraftLead): Promise<IngestResult> {
+  if (draft.sourceRef?.startsWith("gv-office:") || draft.formName === "verified-google-voice-call") throw new Error("Reserved office call reference");
   const source = LEAD_SOURCE_VALUES.includes(draft.source) ? draft.source : "other";
   const phone = normalizedPhone(draft.phone);
   const email = normalizedEmail(draft.email);

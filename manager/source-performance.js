@@ -48,7 +48,7 @@
     }
     var rows = evidence.weekly || [];
     return intro +
-      '<p class="hint">Tagged paid arrivals and phone-button intent are best-effort website evidence, deduplicated by hashed ad ID or browser session. They are not unique people, billed clicks, leads or calls. Verified incoming calls are signed Twilio arrivals, not necessarily answered or ad-attributed; Google Voice direct calls are not included. No historical backfill, and reporting starts only after rollout. These counts are not a matched customer funnel; compare the separate job ledger above.</p>' +
+      '<p class="hint">Tagged paid arrivals and phone-button intent are best-effort website evidence, deduplicated by hashed ad ID or browser session. They are not unique people, billed clicks, leads or calls. Verified incoming calls are signed Twilio arrivals, not necessarily answered or ad-attributed; Google Voice direct calls are separate below. No historical backfill, and reporting starts only after rollout. These counts are not a matched customer funnel; compare the separate job ledger above.</p>' +
       (rows.length ? '<table><thead><tr><th>Evidence source</th><th>Tagged paid arrivals</th><th>Phone tap intent</th><th>Verified incoming calls</th></tr></thead><tbody>' +
         rows.map(function (row) {
           return '<tr><td>' + esc(row.source || "Unknown") + '</td><td>' + Number(row.paidArrivals || 0) + '</td><td>' +
@@ -56,6 +56,14 @@
         }).join("") + '</tbody></table>' :
         '<p class="empty">No measurement evidence captured this week yet. This does not establish that no ads or calls occurred.</p>') +
       '</div>';
+  }
+
+  function voiceTable(rows) {
+    return '<div class="card"><p class="eyebrow">This week · Atlanta time</p><h2>Office-checked Google Voice inquiries</h2>' +
+      '<p class="hint">Manually verified service inquiries, not automatic sync or ad-platform call conversions. Source is only credited when supported by caller statement, a matching campaign record or referral evidence. Unknown stays unknown. Booked and paid outcomes are counted by the linked job ledger above; does not represent all calls or missed calls.</p>' +
+      (Array.isArray(rows) && rows.length ? '<table><thead><tr><th>Acquisition source</th><th>Logged inquiries</th></tr></thead><tbody>' +
+        rows.map(function(row){return '<tr><td>' + esc(row.source || "Unknown") + '</td><td>' + Number(row.calls || 0) + '</td></tr>';}).join("") + '</tbody></table>' :
+        '<p class="empty">No office-checked inquiries reported yet; this does not prove no calls occurred.</p>') + '</div>';
   }
 
   function paint(data) {
@@ -75,6 +83,7 @@
         '</td><td>' + Number(row.bookings || 0) + '</td><td>' + Number(row.deposits) + '</td><td>' + Number(row.completedPaid) + '</td><td>' + Number(row.confirmedCapturePaid || 0) + '</td></tr>'; }).join('') +
       '</tbody></table></div>' +
       funnelTable(data.funnelEvidence) +
+      voiceTable(data.googleVoiceCalls) +
       '<div class="card"><p class="eyebrow">What is making money</p><h2>Lead source performance</h2>' +
       '<p class="hint">Last ' + Number(data.periodDays || 90) +
       ' days. Recorded net receipts include refunds, not necessarily independently confirmed provider captures. Ad spend and cost per booking are unavailable; missing source data is not zero performance.</p></div>' +
