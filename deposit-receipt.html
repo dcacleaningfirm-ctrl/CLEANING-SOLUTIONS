@@ -4,12 +4,13 @@
 <script src="/meta-pixel.js"></script>
 <script>
 (function () {
-  var fresh = sessionStorage.getItem("dca-paid-receipt");
+  var fresh = null;
+  try { fresh = sessionStorage.getItem("dca-paid-receipt"); } catch (_) {}
   var receipt;
   try { receipt = fresh ? JSON.parse(fresh) : history.state; }
-  catch (_) { sessionStorage.removeItem("dca-paid-receipt"); return; }
+  catch (_) { try { sessionStorage.removeItem("dca-paid-receipt"); } catch (_) {} return; }
   if (!receipt || typeof receipt.charge !== "string" || !receipt.charge.trim() || !Number.isSafeInteger(receipt.cents) || receipt.cents <= 0) return;
-  sessionStorage.removeItem("dca-paid-receipt");
+  try { sessionStorage.removeItem("dca-paid-receipt"); } catch (_) {}
   history.replaceState(receipt, "");
   document.querySelector("h1").textContent = "Deposit received";
   document.getElementById("details").textContent = receipt.service + " · Job #" + receipt.job + " · " +
@@ -17,10 +18,24 @@
   if (fresh) {
     // A repeated handoff for the same Clover charge is still one conversion.
     var key = "dca-deposit-reported-" + receipt.charge;
-    if (sessionStorage.getItem(key)) return;
+    // Without a durable claim in this tab, suppress conversions rather than
+    // reporting a possible duplicate. The Clover/DCA Pro payment is unaffected.
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+      if (sessionStorage.getItem(key) !== "1") return;
+    } catch (_) { return; }
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push({event:"dca_deposit_paid", transaction_id:receipt.charge, value:receipt.cents / 100, currency:"USD"});
-    try { sessionStorage.setItem(key, "1"); } catch (_) {}
+    // The same confirmed deposit serves both checkout routes. Send one standard
+    // GA4 purchase to the canonical stream; the BBB dataLayer event stays separate.
+    try {
+      if (typeof window.gtag === "function") window.gtag("event", "purchase", {
+        send_to: "G-HK9LGE14TK", transaction_id: receipt.charge,
+        value: receipt.cents / 100, currency: "USD",
+        items: [{ item_name: "Booking deposit", quantity: 1, price: receipt.cents / 100 }]
+      });
+    } catch (_) {}
   }
 })();
 </script></body></html>

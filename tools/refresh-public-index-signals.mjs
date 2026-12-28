@@ -5,7 +5,7 @@ const revision = new Date().toISOString();
 const oldNumber = "(404) 716-2720";
 const newNumber = "(470) 485-3123";
 const oldTel = "tel:4047162720";
-const newTel = "tel:4704853123";
+const newTel = "tel:+14704853123";
 
 const targets = ["index.html", "contact.html"];
 if (fs.existsSync("areas")) {
