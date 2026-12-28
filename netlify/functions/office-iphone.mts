@@ -36,7 +36,10 @@ export default async (req: Request, context: Context) => {
       if (event) await recordSourceFunnelEvent(event);
     }).catch(() => console.warn("Incoming office call measurement unavailable")));
     if (!(await active()) || await store().get(line.identity) !== "available") return unavailable();
-    return twiml(`<Dial timeout="25" answerOnBridge="true"><Client>${line.identity}</Client></Dial><Hangup/>`);
+    const status = process.env.DCA_OFFICE_IPHONE_LOG_OUTCOMES === "1"
+      ? ' statusCallback="/api/office-iphone-status" statusCallbackMethod="POST" statusCallbackEvent="completed"'
+      : "";
+    return twiml(`<Dial timeout="25" answerOnBridge="true"><Client${status}>${line.identity}</Client></Dial><Hangup/>`);
   }
   const session = await readSessionCookie(req);
   if (!session) return reply({error:"Sign in to DCA Pro."},401);
