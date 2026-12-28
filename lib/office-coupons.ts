@@ -6,6 +6,8 @@ export function validateOfficeCoupon(code: unknown, items: Line[], quantities: R
   const key = String(code || "").trim().toUpperCase();
   if (!key) return null;
   if (key !== "NEXTDOOR10" && !promotionByCode(key)) return "Choose a current published coupon code";
+  if ((key === "DUCT349" || key === "DUCTDRY525") && items.some(i => i.kind === "addon" && /sanitiz|antimicrobial/i.test(i.label))) return "Sanitizer is included in this package; remove duplicate treatment charges";
+  if (key === "DUCTDRY525" && items.some(i => i.kind === "addon" && /dryer vent/i.test(i.label))) return "One dryer vent is included; remove the duplicate charge or request an office quote for extra work";
   const selected = items.filter(i => i.label.startsWith(key + " · "));
   if (selected.length !== 1 || selected[0].kind !== "service" || selected[0].quantity !== 1)
     return "Apply the coupon from Quick offers so its scope and price are recorded correctly";

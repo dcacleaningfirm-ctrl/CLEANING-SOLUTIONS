@@ -46,6 +46,8 @@ const SPECIAL_RULES: Record<string, {
   FIVEPET: { kind: "carpet", includedAreas: 5 },
   CARPET199: { kind: "carpet", includedAreas: 5 },
   CARPET350: { kind: "carpet", includedAreas: 10 },
+  DUCT349: { kind: "duct-units", includedUnits: 1, additionalUnitPrice: 199, additionalUnitFrom: 2, maxUnits: 3 },
+  DUCTDRY525: { kind: "duct-units", includedUnits: 1, additionalUnitPrice: 199, additionalUnitFrom: 2, maxUnits: 3 },
   DUCT299: { kind: "duct-units", includedUnits: 1, additionalUnitPrice: 199, additionalUnitFrom: 3, maxUnits: 3 },
   VENTS199: { kind: "duct-vents", includedVents: 10 },
   COMBO498: { kind: "combo", includedAreas: 5, includedUnits: 1 },
@@ -132,6 +134,8 @@ function priceSpecial(code: string, q: Record<string, unknown>): CheckoutPricing
     detail.push("Flat published promotional rate");
   }
 
+  if (code === "DUCT349" || code === "DUCTDRY525") detail.push("accessible supply/return vents and ductwork; furnace/air-handler cleaning; compatible sanitizer included");
+  if (code === "DUCTDRY525") detail.push("one standard accessible dryer vent included per order; repairs and unusual access excluded");
   if (code === "FIVEDRY229") detail.push("cleaning of one accessible dryer vent included; repairs and parts excluded");
   detail.push("$25 environmental fee");
   const totalCents = cents(total) + CHECKOUT_ENVIRONMENTAL_FEE_CENTS;

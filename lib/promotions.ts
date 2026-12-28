@@ -81,6 +81,22 @@ export const PROMOTIONS: readonly Promotion[] = Object.freeze([
     summary: "Up to 10 carpeted areas, with shampoo treatment and deodorizer."
   },
   {
+    "code": "DUCT349",
+    "kind": "duct",
+    "name": "Complete air duct cleaning + sanitizer",
+    "price": 324,
+    "summary": "$349 total including the environmental waste fee. One HVAC system. Accessible supplies, returns, furnace/air-handler cleaning and compatible sanitizer.",
+    "path": "/quote?code=DUCT349"
+  },
+  {
+    "code": "DUCTDRY525",
+    "kind": "duct",
+    "name": "Complete air ducts + dryer vent",
+    "price": 500,
+    "summary": "$525 total including the environmental waste fee. One HVAC system plus one standard accessible dryer vent. Accessible supplies, returns, furnace/air-handler cleaning and compatible sanitizer.",
+    "path": "/quote?code=DUCTDRY525"
+  },
+  {
     code: "DUCT299",
     kind: "duct",
     name: "Whole-home air duct cleaning special",

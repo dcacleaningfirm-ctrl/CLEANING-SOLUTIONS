@@ -5,7 +5,7 @@
  * steps, the add-ons page and the promotion page at once.
  */
 window.DCA_PRICING = Object.freeze({
-  version: "2026-12-27",
+  version: "2026-12-28-duct-preview",
   currency: "USD",
   environmentalFee: 25,
   services: Object.freeze({
@@ -227,6 +227,56 @@ window.DCA_PRICING = Object.freeze({
         "Applies to residential addresses inside the published service area and cannot be combined with another offer.",
         "Request it with the quote form or mention the code on the phone. The promotional rate is confirmed with the rest of the scope before work begins."
       ])
+    }),
+    Object.freeze({
+      "code": "DUCT349",
+      "kind": "duct",
+      "name": "Complete air duct cleaning + sanitizer",
+      "price": 324,
+      "includedUnits": 1,
+      "additionalUnitPrice": 199,
+      "additionalUnitFrom": 2,
+      "maxUnits": 3,
+      "summary": "$349 total including the environmental waste fee. One HVAC system. Accessible supplies, returns, furnace/air-handler cleaning and compatible sanitizer.",
+      "includes": [
+        "Accessible supply vents, return vents and connected ductwork on one HVAC system",
+        "Accessible furnace/air-handler cleaning",
+        "Sanitizer on compatible surfaces according to product label"
+      ],
+      "terms": [
+        "$349 total including the $25 environmental waste fee. A 20% deposit is $69.80.",
+        "One residential address in one visit. Accessible components only; final scope and appointment time confirmed by the office.",
+        "Sanitizer is included only where compatible and permitted by the product label. No mold-remediation or health-outcome claim.",
+        "Additional HVAC systems are $199 each in the same visit; the $25 environmental waste fee applies once per order.",
+        "Mold treatment, repairs, inaccessible components and unusual or roof access require inspection and a separate approved quote.",
+        "Cannot be combined with another promotion. Existing written customer quotes are reviewed separately."
+      ]
+    }),
+    Object.freeze({
+      "code": "DUCTDRY525",
+      "kind": "duct",
+      "name": "Complete air ducts + dryer vent",
+      "price": 500,
+      "includedUnits": 1,
+      "additionalUnitPrice": 199,
+      "additionalUnitFrom": 2,
+      "maxUnits": 3,
+      "summary": "$525 total including the environmental waste fee. One HVAC system plus one standard accessible dryer vent. Accessible supplies, returns, furnace/air-handler cleaning and compatible sanitizer.",
+      "includes": [
+        "Accessible supply vents, return vents and connected ductwork on one HVAC system",
+        "Accessible furnace/air-handler cleaning",
+        "Sanitizer on compatible surfaces according to product label",
+        "One standard, safely accessible dryer vent; repairs and parts excluded"
+      ],
+      "terms": [
+        "$525 total including the $25 environmental waste fee. A 20% deposit is $105.00.",
+        "Includes one dryer vent per order, regardless of the number of HVAC systems. Dryer vent repairs and unusual access are quoted separately.",
+        "One residential address in one visit. Accessible components only; final scope and appointment time confirmed by the office.",
+        "Sanitizer is included only where compatible and permitted by the product label. No mold-remediation or health-outcome claim.",
+        "Additional HVAC systems are $199 each in the same visit; the $25 environmental waste fee applies once per order.",
+        "Mold treatment, repairs, inaccessible components and unusual or roof access require inspection and a separate approved quote.",
+        "Cannot be combined with another promotion. Existing written customer quotes are reviewed separately."
+      ]
     }),
     Object.freeze({
       code: "DUCT299",
