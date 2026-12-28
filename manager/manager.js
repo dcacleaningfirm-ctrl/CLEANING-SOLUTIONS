@@ -56,7 +56,7 @@
     // debounce timer behind the search box, and the source/status vocabulary
     // the server sent — which is what the filter menus are built from, so a new
     // source appears here without this file changing.
-    leadFilters: { status: "", source: "", service: "", promotion: "", zone: "", attention: "", from: "", to: "", q: "" },
+    leadFilters: { status: "", source: "", service: "", promotion: "", zone: "", attention: "", from: "", to: "", q: "", sort: "priority" },
     leadTimer: null,
     leadVocab: null,
     lead: null,
@@ -1215,6 +1215,9 @@
       'aria-label="Pin Calls" aria-pressed="false" hidden>Pin Calls</button></div>' +
       '<label class="field"><span>Search</span><input id="lf-q" type="search" maxlength="80" ' +
       'placeholder="Name, phone, email, promo…" value="' + esc(f.q) + '" /></label></div>' +
+      '<div class="lead-intake-controls"><label class="field"><span>Queue order</span><select id="lf-sort">' +
+      '<option value="priority">Office intake priorities</option><option value="newest">Newest first</option></select></label>' +
+      '<p class="hint">Due callbacks first, then incomplete requests and new inquiries. Open any lead for its intake checklist. Closed and test records stay visible for history.</p></div>' +
       '<p id="lf-call-help" class="lead-inbox-note" hidden>Calls already logged in DCA Pro appear here. ' +
       '<a href="https://voice.google.com/" target="_blank" rel="noopener noreferrer">Open Google Voice call history</a> ' +
       'to check the office line, then log a verified incoming service inquiry. Ordinary calls can still be noted separately. No automatic Google Voice sync.</p>' +
@@ -1256,7 +1259,7 @@
       });
     });
     document.getElementById("lf-pin-calls").addEventListener("click", toggleCallsPin);
-    ["lf-source", "lf-service", "lf-promotion", "lf-zone", "lf-attention", "lf-from", "lf-to"].forEach(function (id) {
+    ["lf-sort", "lf-source", "lf-service", "lf-promotion", "lf-zone", "lf-attention", "lf-from", "lf-to"].forEach(function (id) {
       var field = document.getElementById(id);
       if (!field) return;
       field.addEventListener("change", function () {
@@ -1290,13 +1293,14 @@
   }
 
   function emptyLeadFilters() {
-    return { status: "", source: "", service: "", promotion: "", zone: "", attention: "", from: "", to: "", q: "" };
+    return { status: "", source: "", service: "", promotion: "", zone: "", attention: "", from: "", to: "", q: "", sort: "priority" };
   }
 
   function leadQuery() {
     var f = state.leadFilters;
     var parts = [];
     Object.keys(f).forEach(function (key) {
+      if (key === "sort" && f[key] !== "priority") return;
       if (f[key]) parts.push(key + "=" + encodeURIComponent(f[key]));
     });
     return parts.length ? "?" + parts.join("&") : "";
@@ -1319,6 +1323,7 @@
       fillLeadSelect("lf-promotion", plainOptions(d.promotions), state.leadFilters.promotion, "Every promotion");
       document.getElementById("lf-zone").value = state.leadFilters.zone;
       document.getElementById("lf-attention").value = state.leadFilters.attention;
+      document.getElementById("lf-sort").value = state.leadFilters.sort || "newest";
       list.innerHTML =
         leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
       if (d.openFailures) renderIntakeFailures();
@@ -1337,10 +1342,10 @@
     if (pages === 1 && page === 1) return "";
     return '<nav aria-label="Lead pages" class="lead-pagination">' +
       '<button type="button" class="btn btn-ghost btn-sm" data-lead-page="' + Math.max(1, page - 1) +
-      '"' + (page <= 1 ? ' disabled' : '') + '>Newer</button>' +
+      '"' + (page <= 1 ? ' disabled' : '') + '>Previous</button>' +
       '<span class="muted">Page ' + page + ' of ' + pages + '</span>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-lead-page="' + (page + 1) +
-      '"' + (page >= pages ? ' disabled' : '') + '>Older</button></nav>';
+      '"' + (page >= pages ? ' disabled' : '') + '>Next</button></nav>';
   }
 
   function plainOptions(values) {
@@ -1388,6 +1393,36 @@
     );
   }
 
+  // A read-only intake checklist. Never infer a service, urgency, or a
+  // marketing source from an unknown placeholder. Staff confirm real details.
+  function leadIntakeChecklist(l) {
+    var value = function (v) { return String(v || "").trim(); };
+    var missing = [];
+    var name = value(l.customerName);
+    if (!name || value(l.phone) === name || value(l.email).toLowerCase() === name.toLowerCase() ||
+      name.toLowerCase() === "unnamed request" || (/^[+\d ().-]+$/.test(name) && name.replace(/\D/g, "").length >= 10))
+      missing.push("Customer name");
+    if (!value(l.phone) && !value(l.email)) missing.push("Phone or email");
+    if (["", "cleaning inquiry", "customer text reply", "missed / unanswered call", "unknown", "not specified", "general inquiry"].indexOf(value(l.service).toLowerCase()) >= 0) missing.push("Requested service");
+    if (!value(l.city) && !value(l.zip)) missing.push("Service city or ZIP");
+    if (l.isTest) return { label: "Test record", missing: [], next: "Do not contact or schedule.", tone: "closed" };
+    if (["scheduled", "completed", "lost"].indexOf(l.status) >= 0) return { label: "Closed intake", missing: [], next: "History only; use linked job if applicable.", tone: "closed" };
+    if (l.attention === "due") return { label: "Follow up now", missing: missing, next: missing.length ? "Contact customer to confirm missing details." : "Review previous contact and follow up.", tone: "due" };
+    if (l.attention === "scheduled") return { label: "Follow-up set", missing: missing, next: "Follow up at the recorded reminder; confirm any missing details.", tone: "waiting" };
+    if (missing.length) return { label: "Needs details", missing: missing, next: "Confirm missing details before quoting or scheduling.", tone: "due" };
+    if (l.status === "new") return { label: "New inquiry", missing: [], next: "Confirm scope, timing and urgency; contact customer.", tone: "new" };
+    if (l.status === "estimate_sent") return { label: "Estimate sent", missing: [], next: "Check quote response; verify scope and booking/deposit status.", tone: "waiting" };
+    return { label: "In progress", missing: [], next: "Confirm scope, quote and next follow-up.", tone: "waiting" };
+  }
+
+  function leadIntakeCell(l) {
+    var intake = leadIntakeChecklist(l);
+    return '<div class="lead-intake-cell"><strong class="intake-' + intake.tone + '">' + esc(intake.label) +
+      '</strong>' + (intake.missing.length ? '<small>Missing: ' + esc(intake.missing.join(", ")) + '</small>' : '') +
+      '<small>' + esc(intake.next) + '</small>' + (l.assignedName ? '<small>Assigned: ' + esc(l.assignedName) + '</small>' : '') +
+      '</div>';
+  }
+
   function leadsTable(rows) {
     if (!rows.length) {
       var empty = state.leadFilters.source === "phone" ? "No logged calls match these filters." : "No requests match these filters.";
@@ -1395,7 +1430,7 @@
     }
     return (
       '<div class="card"><table><thead><tr><th>Customer</th><th>Phone</th><th>Service</th>' +
-      '<th>Area</th><th>Follow-up</th><th class="right">Quoted</th><th>Source</th><th>Status</th></tr></thead><tbody>' +
+      '<th>Area</th><th>Follow-up</th><th class="right">Quoted</th><th>Source</th><th>Status</th><th>Intake / next action</th></tr></thead><tbody>' +
       rows
         .map(function (l) {
           return (
@@ -1404,7 +1439,7 @@
             "</td><td>" + phoneText(l.phone) + '</td><td class="muted">' + esc(l.service || "—") +
             "</td><td>" + serviceAreaPill(l) + "</td><td>" + followUpPill(l) +
             '</td><td class="right mono">' + fmtMoney(l.totalCents) +
-            '</td><td class="muted">' + esc(l.sourceLabel || l.source) + '</td><td>' + leadPill(l) + "</td></tr>"
+            '</td><td class="muted">' + esc(l.sourceLabel || l.source || "Unknown") + '</td><td>' + leadPill(l) + "</td><td>" + leadIntakeCell(l) + "</td></tr>"
           );
         })
         .join("") +
@@ -1702,6 +1737,9 @@
         ? '<p class="hint warn">This request is labelled as a test. Nothing here has been ' +
           "scheduled or charged.</p>"
         : "") +
+      '<section class="card lead-intake-drawer"><h3 class="section-title">Intake checklist</h3>' +
+      leadIntakeCell(l) + '<p class="hint">Confirm exact property, service scope, preferred timing and urgency before quoting. Record details in this existing request; do not create a second lead.</p>' +
+      (!l.isTest && ["scheduled", "completed", "lost"].indexOf(l.status) < 0 ? '<button type="button" class="btn btn-ghost btn-sm" id="l-complete-intake">Complete intake details</button>' : '') + '</section>' +
       '<div class="control-row">' +
       '<label>Status<select id="l-status">' + statusOptions + "</select></label>" +
       '<label>Assigned to<select id="l-assign">' + crewOptions + "</select></label>" +
@@ -1756,6 +1794,8 @@
       leadFeed(data.events);
 
     wirePropertyPhotos("leads",l.id);
+    var completeIntake = document.getElementById("l-complete-intake");
+    if (completeIntake) completeIntake.addEventListener("click", function () { openIntakeDetails(l); });
     var voiceSourceButton = document.getElementById("l-voice-source");
     if (voiceSourceButton) voiceSourceButton.addEventListener("click",function(){editVoiceSource(l);});
     document.getElementById("l-status").addEventListener("change", function () {
@@ -1827,6 +1867,37 @@
         .join("") +
       "</div>"
     );
+  }
+
+  function openIntakeDetails(l) {
+    var field = function (label, id, value, length) {
+      return '<label class="field"><span>' + esc(label) + '</span><input id="' + id + '" value="' + esc(value || "") + '" maxlength="' + length + '" /></label>';
+    };
+    openModal("Complete intake details",
+      '<p class="hint">Confirm these with the caller. This updates only this request; it will not book, charge or create another lead.</p>' +
+      (l.source === "phone" && hasPerm("customers") ? '<div class="card" id="li-caller-match" role="status">Checking this caller against existing contacts…</div>' : '') +
+      field("Requested service", "li-service", leadIntakeChecklist(l).missing.indexOf("Requested service") >= 0 ? "" : l.service, 200) +
+      field("Requested date", "li-date", l.requestedDate, 40) +
+      field("Requested time", "li-time", l.requestedTime, 80) +
+      '<label class="field"><span>Customer-confirmed scope, urgency and property details</span><textarea id="li-notes" maxlength="4000">' + esc(l.customerNotes || "") + '</textarea></label>' +
+      '<p class="hint">Keep original notes and append newly confirmed details. Use the customer record for identity/address corrections; staff should never guess a name or service from a caller number.</p>',
+      function () {
+        return api("leads/" + l.id, { method: "PATCH", body: {
+          service: val("li-service") || l.service || "", requestedDate: val("li-date"), requestedTime: val("li-time"), customerNotes: val("li-notes")
+        }}).then(function (data) { renderLeadDrawer(data); refreshAfterLeadChange(); return "Intake updated."; });
+      });
+    var matchBox = document.getElementById("li-caller-match");
+    if (!matchBox) return;
+    api("leads/" + l.id + "/caller-match").then(function (data) {
+      if (!matchBox.isConnected) return;
+      if (!data.match) {
+        matchBox.textContent = data.ambiguous ? "More than one or conflicting contact match. Confirm caller identity manually." : "No confirmed contact match. Collect the caller’s name and details.";
+        return;
+      }
+      matchBox.innerHTML = '<strong>Possible existing contact</strong><p>' + esc(data.match.name) + '</p>' +
+        (data.match.email ? '<p class="muted">' + esc(data.match.email) + '</p>' : '') +
+        '<p class="hint">Exact phone-number match. Confirm the caller’s identity; no name, service or booking has been automatically changed.</p>';
+    }).catch(function () { if (matchBox.isConnected) matchBox.textContent = "Contact lookup unavailable. Confirm caller identity manually."; });
   }
 
   function patchLead(id, body) {
