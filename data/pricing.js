@@ -5,7 +5,7 @@
  * steps, the add-ons page and the promotion page at once.
  */
 window.DCA_PRICING = Object.freeze({
-  version: "2026-10-19",
+  version: "2026-12-27",
   currency: "USD",
   environmentalFee: 25,
   services: Object.freeze({
@@ -287,19 +287,19 @@ window.DCA_PRICING = Object.freeze({
       code: "MOVE249",
       kind: "move",
       name: "Essential Clean",
-      price: 249.00,
-      summary: "Standard turnover cleaning for an empty home or apartment.",
+      price: 324.00,
+      summary: "A fresh reset for a small, vacant unit: kitchen, bathrooms, surfaces and floors.",
       includes: Object.freeze([
-        "Kitchen surfaces, counters and sinks",
-        "Exterior appliance cleaning",
-        "Bathroom cleaning and sanitizing",
-        "Dusting, vacuuming and floors",
-        "General surface cleaning",
-        "Baseboard spot cleaning"
+        "Wipe kitchen counters, sinks and reachable surfaces",
+        "Wipe standard appliance exteriors",
+        "Clean toilet, sink, tub/shower and mirrors; sanitize compatible high-touch surfaces",
+        "Dust reachable surfaces, vacuum and mop suitable hard floors",
+        "General wipe-down of reachable surfaces and fixtures",
+        "Spot wipe baseboards"
       ]),
       terms: Object.freeze([
-        "The $249.00 figure is a starting price and planning estimate for an empty home or apartment needing standard turnover cleaning.",
-        "Final pricing depends on property size, condition, requested services and inspection or scope confirmation.",
+        "The $349 starting total includes a $25 environmental fee and covers a vacant unit up to 1,000 sq. ft., one bedroom and one bathroom.",
+        "Final pricing depends on property size, condition and scope confirmation. For larger units, severe buildup, pet treatment, restoration, HVAC, or extra work, request a custom quote before paying a deposit. Clear belongings and debris; water and electricity must be on. Trash-outs, hauling, repairs and mold remediation are excluded. Stain or damage removal is not guaranteed.",
         "Applies to residential addresses inside the published service area and cannot be combined with another offer."
       ])
     }),
@@ -307,19 +307,19 @@ window.DCA_PRICING = Object.freeze({
       code: "MOVE399",
       kind: "move",
       name: "Deep Clean",
-      price: 399.00,
-      summary: "Detailed turnover cleaning for properties needing extra attention.",
+      price: 524.00,
+      summary: "A more detailed reset for a small, vacant unit, including empty cabinets and standard appliance interiors.",
       includes: Object.freeze([
         "Everything in Essential Clean",
-        "Detailed baseboards, doors and frames",
-        "Cabinet interiors",
-        "Appliance interiors",
-        "Heavier buildup cleaning",
-        "Detailed kitchen and bathroom cleaning"
+        "Detailed baseboards, doors, frames and trim",
+        "Wipe empty cabinet interiors",
+        "Clean inside one standard oven and one empty refrigerator",
+        "Extra attention to ordinary buildup",
+        "Detailed kitchens and bathrooms, including ordinary grease and soap buildup"
       ]),
       terms: Object.freeze([
-        "The $399.00 figure is a starting price and planning estimate for an empty home or apartment needing detailed turnover cleaning.",
-        "Final pricing depends on property size, condition, requested services and inspection or scope confirmation.",
+        "The $549 starting total includes a $25 environmental fee and covers a vacant unit up to 1,000 sq. ft., one bedroom and one bathroom.",
+        "Final pricing depends on property size, condition and scope confirmation. For larger units, severe buildup, pet treatment, restoration, HVAC, or extra work, request a custom quote before paying a deposit. Clear belongings and debris; water and electricity must be on. Trash-outs, hauling, repairs and mold remediation are excluded. Stain or damage removal is not guaranteed.",
         "Applies to residential addresses inside the published service area and cannot be combined with another offer."
       ])
     }),
@@ -327,19 +327,19 @@ window.DCA_PRICING = Object.freeze({
       code: "MOVE599",
       kind: "move",
       name: "Complete Turnover",
-      price: 599.00,
-      summary: "Whole-property turnover cleaning with professional carpet extraction.",
+      price: 774.00,
+      summary: "Deep cleaning plus up to three standard carpeted areas and finishing details for a small, vacant unit.",
       includes: Object.freeze([
         "Everything in Deep Clean",
-        "Professional carpet hot-water extraction",
+        "Professional carpet hot-water extraction (up to 3 standard carpeted areas)",
         "Carpet deodorizer",
-        "Closet cleaning",
+        "Wipe empty closet shelves and floors",
         "Detailed floor edges and corners",
         "Final ready-for-occupancy cleaning"
       ]),
       terms: Object.freeze([
-        "The $599.00 figure is a starting price and planning estimate for an empty home or apartment needing complete turnover cleaning.",
-        "Final pricing depends on property size, condition, requested services and inspection or scope confirmation.",
+        "The $799 starting total includes a $25 environmental fee and covers a vacant unit up to 1,000 sq. ft., one bedroom and one bathroom, including up to three standard carpeted areas.",
+        "Final pricing depends on property size, condition and scope confirmation. For larger units, severe buildup, pet treatment, restoration, HVAC, or extra work, request a custom quote before paying a deposit. Clear belongings and debris; water and electricity must be on. Trash-outs, hauling, repairs and mold remediation are excluded. Stain or damage removal is not guaranteed.",
         "Applies to residential addresses inside the published service area and cannot be combined with another offer."
       ])
     })

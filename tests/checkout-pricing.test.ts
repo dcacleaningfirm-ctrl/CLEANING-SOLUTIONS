@@ -25,9 +25,9 @@ const expected: Record<string, number> = {
   VENTS199: 22400,
   COMBO498: 52300,
   UPHOLSTERY199: 22400,
-  MOVE249: 27400,
-  MOVE399: 42400,
-  MOVE599: 62400
+  MOVE249: 34900,
+  MOVE399: 54900,
+  MOVE599: 79900
 };
 
 describe("server-authoritative checkout pricing", () => {
