@@ -818,6 +818,8 @@
   var NETLIFY_FORM_ENDPOINT = "/";
 
   function netlifySubmit(form) {
+    var prepare = window.DCAPropertyPhotos ? window.DCAPropertyPhotos.prepare(form) : Promise.resolve(null);
+    return prepare.then(function () {
     var body = new URLSearchParams();
 
     /* Built field by field rather than handed straight to URLSearchParams: a
@@ -834,6 +836,7 @@
     }).then(function (response) {
       if (!response.ok) throw new Error("Netlify Forms answered " + response.status);
       return response;
+    });
     });
   }
 

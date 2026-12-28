@@ -9,6 +9,7 @@
 // it can do is leave the submission sitting in Netlify, un-imported, which is
 // exactly what the failure log below is for.
 import type { Context } from "@netlify/functions";
+import { attachImportedPropertyPhotos, propertyPhotosEnabled, isPropertyPhotoForm } from "../../lib/property-photos.js";
 import {
   adapterForForm,
   ingestLead,
@@ -47,13 +48,25 @@ export default async (req: Request, _context: Context) => {
   const submittedAt = payload.created_at ? new Date(payload.created_at) : new Date();
 
   try {
-    const draft = adapter(data, {
+    const { property_photo_token, property_photo_ref, ...safeData } = data;
+    const photoForm = isPropertyPhotoForm(formName);
+    const draft = adapter(photoForm ? safeData : data, {
       sourceRef: payload.id ? String(payload.id) : null,
       formName,
       submittedAt: Number.isNaN(submittedAt.getTime()) ? new Date() : submittedAt
     });
 
     const result = await ingestLead(draft);
+    // The lead is durable before even parsing untrusted photo references.
+    // A photo-only failure stays actionable in the office's existing retry queue.
+    let photoAttachmentFailed = false;
+    if (photoForm && propertyPhotosEnabled(_context)) {
+      photoAttachmentFailed=await attachImportedPropertyPhotos({
+        token:data.property_photo_token,requestRef:data.property_photo_ref,leadId:result.lead.id,
+        customerId:result.lead.customerId,phone:draft.phone,email:draft.email
+      },()=>recordIntakeFailure({source:"website",sourceRef:payload.id ? String(payload.id):null,formName,
+        leadId:result.lead.id,payload:data,error:new Error("Lead imported; property photos need attention. Retry attachment or ask the customer for new photos.")}));
+    }
 
     if (result.alreadyImported) {
       console.log(`lead intake: submission ${payload.id} was already imported as lead ${result.lead.id}`);
@@ -68,7 +81,8 @@ export default async (req: Request, _context: Context) => {
       ok: true,
       leadId: result.lead.id,
       customerId: result.lead.customerId,
-      alreadyImported: result.alreadyImported
+      alreadyImported: result.alreadyImported,
+      photoAttachmentFailed
     });
   } catch (error) {
     // The submission itself is safe — Netlify holds its own copy regardless of

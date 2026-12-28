@@ -380,6 +380,8 @@
             <p>Fill out the form and we will get back to you as soon as we can, usually the same business day.</p>
             <form name="contact" method="POST" data-netlify="true" id="contact-form" class="estimate-form">
               <input type="hidden" name="form-name" value="contact">
+          <input type="hidden" name="property_photo_token" value="">
+          <input type="hidden" name="property_photo_ref" value="">
               <input type="hidden" name="utm_source">
               <input type="hidden" name="utm_campaign">
               <div class="field">
@@ -420,6 +422,13 @@
                 <label for="contact-message">Message</label>
                 <textarea id="contact-message" name="message" required rows="5" placeholder="Tell us about your cleaning needs, preferred date and time, and location…"></textarea>
               </div>
+                <div class="field field-full" data-property-photo-field hidden>
+                  <label for="contact-property-photos">Property photos (optional)</label>
+                  <input id="contact-property-photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" multiple data-property-photo-input aria-describedby="contact-property-photos-help">
+                  <small id="contact-property-photos-help">Choose up to three clear pictures of the areas needing work. We resize photos for secure upload. JPG, PNG and WebP work best; if an iPhone HEIC/HEIF photo fails, choose a JPEG or screenshot. Avoid personal documents, people and sensitive details. Photos are private to authorized DCA office staff and are not required to book.</small>
+                  <button type="button" class="button button-ghost" data-property-photo-remove>Remove photos</button>
+                  <small data-property-photo-status role="status" aria-live="polite"></small>
+                </div>
               <p class="estimate-note"><strong>Before you send:</strong> anything we quote from your message is a planning estimate. Final scope and price are confirmed before work begins after dimensions, material condition and accessibility are reviewed. Cleaning results vary — permanent dye loss, bleaching, fading, wear and damage from prior treatments may not improve, and odor that has soaked into padding, subfloor or framing may persist after cleaning. Please tell us about children, pets, allergies or sensitivities so we can select suitable products. See our <a href="/service-terms">service terms and cleaning limitations</a>.</p>
               <div class="step-actions">
                 <button type="submit" class="button">Send message</button>
@@ -533,10 +542,13 @@
       ['utm_source', 'utm_campaign'].forEach(function (key) {
         form.elements.namedItem(key).value = (params.get(key) || String(saved[key] || '')).slice(0, 120);
       });
-      fetch('/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(new FormData(form)).toString()
+      var photoPreparation = window.DCAPropertyPhotos ? window.DCAPropertyPhotos.prepare(form) : Promise.resolve(null);
+      photoPreparation.then(function(){
+        return fetch('/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams(new FormData(form)).toString()
+        });
       })
       .then(function (res) {
         if (!res.ok) throw new Error('Submission failed');
@@ -552,5 +564,6 @@
     });
   })();
   </script>
+<script src="/assets/property-photos.js?v=1" defer></script>
 </body>
 </html>

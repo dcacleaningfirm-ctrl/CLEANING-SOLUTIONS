@@ -61,6 +61,8 @@
           -->
           <form class="estimate-form" name="quick-estimate" method="POST" action="/thank-you" netlify-honeypot="bot-field" data-quote-form data-netlify-submit="/">
             <input type="hidden" name="form-name" value="quick-estimate">
+          <input type="hidden" name="property_photo_token" value="">
+          <input type="hidden" name="property_photo_ref" value="">
             <input type="hidden" name="promotion_name" value="5-room steam cleaning">
             <input type="hidden" name="promotion_quantity" value="5">
             <input type="hidden" name="promotion_quantity_label" value="Carpeted areas">
@@ -167,6 +169,13 @@
                 <div class="field"><label for="quote-time">Preferred arrival</label><select id="quote-time" name="preferred_time"><option value="">No preference</option><option value="Morning (9:45 AM–noon)">Morning (9:45 AM–noon)</option><option value="Afternoon (1:30–3:30 PM)">Afternoon (1:30–3:30 PM)</option><option value="Late afternoon (4:00–6:00 PM)">Late afternoon (4:00–6:00 PM)</option></select></div>
                 <div class="field"><label for="quote-contact-method">Best way to reach you</label><select id="quote-contact-method" name="contact_method"><option value="Phone">Phone</option><option value="Email">Email</option></select></div>
                 <div class="field field-full"><label for="quote-description">Anything we should know?</label><textarea id="quote-description" name="job_description" placeholder="Spots and their history, pets, stairs, access and parking, where the air handlers are — anything that changes the scope."></textarea></div>
+                <div class="field field-full" data-property-photo-field hidden>
+                  <label for="quote-property-photos">Property photos (optional)</label>
+                  <input id="quote-property-photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" multiple data-property-photo-input aria-describedby="quote-property-photos-help">
+                  <small id="quote-property-photos-help">Choose up to three clear pictures of the areas needing work. We resize photos for secure upload. JPG, PNG and WebP work best; if an iPhone HEIC/HEIF photo fails, choose a JPEG or screenshot. Avoid personal documents, people and sensitive details. Photos are private to authorized DCA office staff and are not required to book.</small>
+                  <button type="button" class="button button-ghost" data-property-photo-remove>Remove photos</button>
+                  <small data-property-photo-status role="status" aria-live="polite"></small>
+                </div>
                 <div class="field field-full"><label class="consent-check"><input type="checkbox" name="terms_acknowledged" value="Yes" required><span>I understand this is a non-binding planning estimate, and that the final scope and price are confirmed before work begins. I have read the <a href="/service-terms" target="_blank" rel="noopener">service terms and limitations</a>.</span></label></div>
                 <div class="field field-full"><p class="form-intro"><strong>Service contact:</strong> By submitting this request, you authorize DCA Cleaning Solutions to contact you about this specific service request by phone or email. This does not enroll you in promotional text messages.</p></div>
                 <div class="field field-full"><label class="consent-check"><input type="checkbox" name="sms_marketing_consent" value="Yes"><span><strong>Optional:</strong> I agree to receive recurring promotional SMS/text messages from DCA Cleaning Solutions at the mobile number provided, including cleaning specials, discounts and returning-customer offers. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of purchasing or receiving services. See our <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="/service-terms" target="_blank" rel="noopener">Terms &amp; Conditions</a>.</span></label></div>
@@ -225,5 +234,6 @@
   <script src="/assets/service-area.js" defer></script>
   <script src="/assets/site.js" defer></script>
   <script src="/assets/booking-weekdays.js" defer></script>
+<script src="/assets/property-photos.js?v=1" defer></script>
 </body>
 </html>

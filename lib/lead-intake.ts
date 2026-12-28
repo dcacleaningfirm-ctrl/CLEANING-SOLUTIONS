@@ -774,6 +774,7 @@ export async function recordIntakeFailure(input: {
   formName?: string | null;
   payload: unknown;
   error: unknown;
+  leadId?: number;
 }): Promise<void> {
   const message = String(
     input.error instanceof Error ? input.error.message : input.error || "Unknown import error"
@@ -797,7 +798,7 @@ export async function recordIntakeFailure(input: {
       if (existing) {
         await db
           .update(intakeFailures)
-          .set({ attempts: existing.attempts + 1, error: message, lastAttemptAt: new Date() })
+          .set({ attempts: existing.attempts + 1, error: message, lastAttemptAt: new Date(), ...(input.leadId ? {leadId:input.leadId}: {}) })
           .where(eq(intakeFailures.id, existing.id));
         return;
       }
@@ -808,7 +809,8 @@ export async function recordIntakeFailure(input: {
       sourceRef: input.sourceRef || null,
       formName: input.formName || null,
       payload: (input.payload ?? {}) as Record<string, unknown>,
-      error: message
+      error: message,
+      leadId:input.leadId || null
     });
   } catch (loggingError) {
     // The database is the thing that just failed, so this is the last place
@@ -820,13 +822,17 @@ export async function recordIntakeFailure(input: {
 // Run a stored failure through the pipeline again, using the payload exactly as
 // it was received. Called from the console's Retry button.
 export async function retryIntakeFailure(
-  failure: typeof intakeFailures.$inferSelect
+  failure: typeof intakeFailures.$inferSelect,
+  photosEnabled = false
 ): Promise<IngestResult> {
   const payload = (failure.payload || {}) as Record<string, unknown>;
   const adapter = failure.formName ? adapterForForm(failure.formName) : null;
+  const websitePhotoForm = failure.source === "website" && (failure.formName === "contact" || failure.formName === "quick-estimate");
+  const photoTools = websitePhotoForm ? await import("./property-photos.js") : null;
+  const { property_photo_token, property_photo_ref, ...safePayload } = payload;
 
   const draft = adapter
-    ? adapter(payload, {
+    ? adapter(websitePhotoForm ? safePayload : payload, {
         sourceRef: failure.sourceRef,
         formName: failure.formName,
         submittedAt: failure.createdAt || new Date()
@@ -837,7 +843,28 @@ export async function retryIntakeFailure(
         submittedAt: failure.createdAt || new Date()
       });
 
-  const result = await ingestLead(draft);
+  // Photo-only failures already have a durable lead; do not ingest twice,
+  // even if the original submission did not have a source reference.
+  let result: IngestResult;
+  if (photoTools && failure.leadId) {
+    const [lead] = await db.select().from(leads).where(eq(leads.id,failure.leadId));
+    if (!lead?.customerId) throw new Error("The original customer request was removed; photos cannot be restored.");
+    const [customer] = await db.select().from(customers).where(eq(customers.id,lead.customerId));
+    if (!customer) throw new Error("The original customer was removed; photos cannot be restored.");
+    result = {lead,customer,customerCreated:false,alreadyImported:true};
+  } else {
+    result = await ingestLead(draft);
+  }
+  if (photoTools && payload.property_photo_token) {
+    if (!photosEnabled) throw new Error("Lead imported; property photos can only be attached on the live DCA website.");
+    try {
+      const photos = photoTools.photoReference(payload.property_photo_token,payload.property_photo_ref);
+      if (!result.lead.customerId) throw new Error("Photo request no longer has a customer");
+      await photoTools.claimPropertyPhotos(photos,{leadId:result.lead.id,phone:draft.phone,email:draft.email});
+    } catch {
+      throw new Error("Lead imported; property photos need attention. Retry attachment or ask the customer for new photos.");
+    }
+  }
 
   await db
     .update(intakeFailures)

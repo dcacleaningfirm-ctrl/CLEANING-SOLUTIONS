@@ -1,4 +1,4 @@
-import type { Config } from "@netlify/functions";
+import type { Config, Context } from "@netlify/functions";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import {
@@ -20,6 +20,7 @@ import {
   serviceNoteEvents,
   serviceNotes
 } from "../../db/schema.js";
+import { propertyPhotosEnabled, removeLeadPropertyPhotos } from "../../lib/property-photos.js";
 import { isOwner, readSessionCookie } from "../../lib/manager-session.js";
 
 const CONFIRMATION = "DELETE TEST DATA";
@@ -104,7 +105,7 @@ async function clearLead(tx: any, leadId: number) {
   await tx.delete(leadEvents).where(eq(leadEvents.leadId, leadId));
   await tx.delete(leads).where(eq(leads.id, leadId));
 
-  return { found: true, jobsDeleted, paymentsDeleted, customerId: lead.customerId };
+  return { found: true, jobsDeleted, paymentsDeleted, customerId: lead.customerId, removedPhotoLeadIds:[leadId] };
 }
 
 async function clearPayment(tx: any, paymentId: number) {
@@ -183,11 +184,12 @@ async function clearCustomer(tx: any, customerId: number) {
     deletedName: customer.name,
     jobsDeleted: jobIds.size,
     leadsDeleted: customerLeads.length,
+    removedPhotoLeadIds:leadIds,
     paymentsDeleted
   };
 }
 
-export default async (req: Request) => {
+export default async (req: Request, context: Context) => {
   const session = await readSessionCookie(req);
   if (!session) return json({ error: "Sign in again" }, { status: 401 });
   if (!isOwner(session.role)) return json({ error: "Owner / Super Admin only" }, { status: 403 });
@@ -230,6 +232,14 @@ export default async (req: Request) => {
 
     if (!result?.found) return json({ error: `That ${type} no longer exists.` }, { status: 404 });
 
+    // Only erase scoped images after successful database commit. Any failed
+    // blob deletion will be retried by the canonical nightly orphan sweep.
+    if(propertyPhotosEnabled(context) && "removedPhotoLeadIds" in result) {
+      for(const leadId of result.removedPhotoLeadIds || []) {
+        try { await removeLeadPropertyPhotos(leadId); }
+        catch { console.error("Property photo cleanup deferred for lead",leadId); }
+      }
+    }
     console.log(`owner cleanup: ${type} ${id} permanently removed by ${session.employeeId} (${session.name})`);
     return json({ ok: true, type, id, ...result });
   } catch (error) {

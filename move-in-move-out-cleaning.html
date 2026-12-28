@@ -474,6 +474,13 @@
                             <option value="Covington">Covington</option>
                         </select>
                     </div>
+                    <div class="form-group" data-property-photo-field hidden>
+                  <label for="legacy-move-property-photos">Property photos (optional)</label>
+                  <input id="legacy-move-property-photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" multiple data-property-photo-input aria-describedby="legacy-move-property-photos-help">
+                  <small id="legacy-move-property-photos-help">Choose up to three clear pictures of the areas needing work. We resize photos for secure upload. JPG, PNG and WebP work best; if an iPhone HEIC/HEIF photo fails, choose a JPEG or screenshot. Avoid personal documents, people and sensitive details. Photos are private to authorized DCA office staff and are not required to book.</small>
+                  <button type="button" class="button button-ghost" data-property-photo-remove>Remove photos</button>
+                  <small data-property-photo-status role="status" aria-live="polite"></small>
+                </div>
                     <p>Continue to DCA’s secure Clover payment page to pay the 20% deposit. Card details are entered there.</p>
                     <div class="card-errors" id="cardErrors" role="alert"></div>
 
@@ -802,7 +809,11 @@
             submitBtn.disabled = true;
             submitBtn.textContent = 'Preparing secure deposit…';
             errorsEl.textContent = '';
-            fetch('/api/web-booking-deposit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+            var photoPreparation = window.DCAPropertyPhotos ? window.DCAPropertyPhotos.prepare(document.getElementById('paymentForm'),{phone:payload.phone,email:payload.email,bookingRef:payload.bookingRef}) : Promise.resolve(null);
+            photoPreparation.then(function(photos){
+              if(photos){payload.propertyPhotoToken=photos.token;payload.propertyPhotoRef=photos.requestRef;}
+              return fetch('/api/web-booking-deposit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            })
               .then(function (res) { return res.json().then(function (data) { if (!res.ok || !data.serverPriced || !data.paymentUrl) throw new Error(data.error || 'Checkout unavailable'); return data; }); })
               .then(function (data) { if (window.dcaContinueToDeposit) window.dcaContinueToDeposit(data); else location.assign(data.paymentUrl); })
               .catch(function (error) { errorsEl.textContent = error.message + '. Please call (470) 485-3123 if you need help.'; })
@@ -815,5 +826,6 @@
     </script>
     <script src="/data/pricing.js" defer></script>
     <script src="/assets/site.js" defer></script>
+<script src="/assets/property-photos.js?v=1" defer></script>
 </body>
 </html>

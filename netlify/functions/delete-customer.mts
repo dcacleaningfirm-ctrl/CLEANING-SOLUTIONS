@@ -1,4 +1,4 @@
-import type { Config } from "@netlify/functions";
+import type { Config, Context } from "@netlify/functions";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import {
@@ -13,6 +13,7 @@ import {
   payments,
   serviceNotes
 } from "../../db/schema.js";
+import { propertyPhotosEnabled, removeLeadPropertyPhotos } from "../../lib/property-photos.js";
 import { isOwner, readSessionCookie } from "../../lib/manager-session.js";
 
 function json(body: unknown, init: ResponseInit = {}) {
@@ -22,7 +23,7 @@ function json(body: unknown, init: ResponseInit = {}) {
   });
 }
 
-export default async (req: Request) => {
+export default async (req: Request, context: Context) => {
   if (req.method !== "DELETE") {
     return json({ error: "Method not allowed" }, { status: 405 });
   }
@@ -80,10 +81,17 @@ export default async (req: Request) => {
   await db.update(campaignRecipients).set({ customerId: null }).where(eq(campaignRecipients.customerId, id));
   await db.update(campaignEvents).set({ customerId: null }).where(eq(campaignEvents.customerId, id));
   await db.update(notifications).set({ customerId: null }).where(eq(notifications.customerId, id));
+  const photoLeads = propertyPhotosEnabled(context) ? await db.select({id:leads.id}).from(leads).where(eq(leads.customerId,id)) : [];
   await db.update(leads).set({ customerId: null }).where(eq(leads.customerId, id));
 
   await db.delete(customers).where(eq(customers.id, id));
 
+  // Customer is erased now; any remaining linked pictures cannot be read.
+  // If storage is unavailable, the canonical nightly orphan sweep retries.
+  for(const lead of photoLeads) {
+    try { await removeLeadPropertyPhotos(lead.id); }
+    catch { console.error("Property photo cleanup deferred for lead",lead.id); }
+  }
   console.log(`customer ${id} permanently deleted by owner ${session.employeeId} (${session.name})`);
   return json({ ok: true, deletedId: id, deletedName: customer.name });
 };
