@@ -112,6 +112,7 @@ import {
   leadStatusLabel,
   retryIntakeFailure
 } from "../../lib/lead-intake.js";
+import { genuineLeadSql } from "../../lib/lead-test.js";
 import { handleMarketingRoute } from "../../lib/marketing-routes.js";
 import {
   SERVICE_NOTE_FIELDS,
@@ -4812,16 +4813,17 @@ async function buildDashboard(view: {
         const [newLeadsToday] = await db
           .select({ count: sql<number>`cast(count(*) as int)` })
           .from(leads)
-          .where(and(gte(leads.submittedAt, startOfToday), lt(leads.submittedAt, startOfTomorrow)));
+          .where(and(genuineLeadSql, gte(leads.submittedAt, startOfToday), lt(leads.submittedAt, startOfTomorrow)));
 
         const [websiteLeads] = await db
           .select({ count: sql<number>`cast(count(*) as int)` })
           .from(leads)
-          .where(eq(leads.source, "website"));
+          .where(and(genuineLeadSql, eq(leads.source, "website")));
 
         const leadStatusRows = await db
           .select({ status: leads.status, count: sql<number>`cast(count(*) as int)` })
           .from(leads)
+          .where(genuineLeadSql)
           .groupBy(leads.status);
         const leadsByStatus: Record<string, number> = {};
         for (const row of leadStatusRows) leadsByStatus[row.status] = row.count;
@@ -4834,7 +4836,7 @@ async function buildDashboard(view: {
         const [followUpsDue] = await db
           .select({ count: sql<number>`cast(count(*) as int)` })
           .from(leads)
-          .where(sql`${leads.status} in ('new','contacted','estimate_sent') and (
+          .where(sql`(${genuineLeadSql}) and ${leads.status} in ('new','contacted','estimate_sent') and (
             (${leads.nextFollowUpAt} is not null and ${leads.nextFollowUpAt} <= now())
             or (${leads.nextFollowUpAt} is null and (
               (${leads.status} = 'new' and ${leads.submittedAt} <= now() - interval '15 minutes')
@@ -4859,7 +4861,7 @@ async function buildDashboard(view: {
             submittedAt: leads.submittedAt
           })
           .from(leads)
-          .where(sql`${leads.status} in ('new','contacted')`)
+          .where(sql`(${genuineLeadSql}) and ${leads.status} in ('new','contacted')`)
           .orderBy(desc(leads.submittedAt))
           .limit(6);
 
