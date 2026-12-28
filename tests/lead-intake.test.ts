@@ -129,3 +129,12 @@ test("service area routing labels core cities without blocking leads", () => {
   assert.equal(extended.status, "new");
   assert.match(extended.customerNotes || "", /Extended-area sales lead \(do not reject\)/);
 });
+
+test("only explicit test-lead markers exclude synthetic requests",async()=>{
+  const {isTestLead}=await import("../lib/lead-intake.ts");
+  assert.equal(isTestLead({customerName:"TEST — DO NOT SCHEDULE — DCA Meta verification"}),true);
+  assert.equal(isTestLead({service:"test - do not schedule"}),true);
+  assert.equal(isTestLead({customerName:"Sample",customerNotes:"TEST — DO NOT SCHEDULE"}),true);
+  assert.equal(isTestLead({customerName:"Testa Family",service:"perform carpet test patch"}),false);
+  assert.equal(isTestLead({customerName:null,service:null,customerNotes:null}),false);
+});
