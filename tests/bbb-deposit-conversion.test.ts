@@ -51,7 +51,7 @@ function browser() {
 const receiptScript = fs.readFileSync(new URL("../deposit-receipt.html", import.meta.url), "utf8").match(/<script>\n([\s\S]*?)<\/script>/)![1];
 function openReceipt(sessionStorage: ReturnType<typeof browser>, history: any = { state: null }) {
   history.replaceState = (s: any) => { history.state = s; };
-  const window: any = { dataLayer: [] }, el = { textContent: "" };
+  const window: any = { dataLayer: [], gtag: (...args: any[]) => window.dataLayer.push(args) }, el = { textContent: "" };
   vm.runInNewContext(receiptScript, { window, sessionStorage, history, Intl, document: { querySelector: () => el, getElementById: () => el } });
   return JSON.parse(JSON.stringify(window.dataLayer));
 }
@@ -94,7 +94,8 @@ test("website deposit is reportable only when Clover confirms the exact paid, ca
   reset();
   const html = await (await voice(new Request(origin + "/pay/voice/t"), { params: { token: "t" } } as any)).text();
   assert.match(html, /if\(data\.depositConfirmed && data\.chargeId && data\.amountCents>0\)/);
-  assert.ok(html.indexOf("if(!data.depositConfirmed") < html.indexOf("gtag('event','purchase'"));
+  assert.ok(html.indexOf("if(!data.depositConfirmed") < html.indexOf("sessionStorage.setItem('dca-paid-receipt'")) ;
+  assert.doesNotMatch(html, /gtag\('event','purchase'/);
   assert.doesNotMatch(html, /googletagmanager|GTM-|dca_deposit_paid/);
 });
 
@@ -105,7 +106,11 @@ test("emailed booking deposit reports its Clover charge exactly once", async () 
   const handoff = sessionStorage.getItem("dca-paid-receipt")!;
   assert.deepEqual(Object.keys(JSON.parse(handoff)).sort(), ["cents", "charge", "job", "service"]);
   const history = { state: null };
-  assert.deepEqual(openReceipt(sessionStorage, history), [{ event: "dca_deposit_paid", transaction_id: "CH_NEW", value: 39.8, currency: "USD" }]);
+  assert.deepEqual(openReceipt(sessionStorage, history), [
+    { event: "dca_deposit_paid", transaction_id: "CH_NEW", value: 39.8, currency: "USD" },
+    ["event", "purchase", { send_to: "G-HK9LGE14TK", transaction_id: "CH_NEW", value: 39.8, currency: "USD",
+      items: [{ item_name: "Booking deposit", quantity: 1, price: 39.8 }] }]
+  ]);
   assert.deepEqual(openReceipt(sessionStorage, history), [], "reload");
   sessionStorage.setItem("dca-paid-receipt", handoff);
   assert.deepEqual(openReceipt(sessionStorage), [], "repeated handoff");
@@ -134,4 +139,18 @@ test("move packages use the shared zero-revenue booking request handoff", () => 
   assert.match(page, /window\.dcaContinueToDeposit\(data\)/);
   const push = fs.readFileSync(new URL("../meta-pixel.js", import.meta.url), "utf8").match(/dataLayer\.push\(\{ event: "dca_booking_request"[\s\S]*?\}\)/)![0];
   assert.doesNotMatch(push, /value|currency|transaction_id/);
+});
+
+test("shared receipt queues Google config before confirmed purchase; unavailable storage fails closed", () => {
+  const html = fs.readFileSync(new URL("../deposit-receipt.html", import.meta.url), "utf8");
+  assert.ok(html.indexOf('src="/meta-pixel.js"') < html.indexOf('var fresh ='));
+  const meta = fs.readFileSync(new URL("../meta-pixel.js", import.meta.url), "utf8");
+  assert.match(meta, /var GA4_ID = "G-HK9LGE14TK"/);
+  assert.match(meta, /window.gtag\("config", GA4_ID\)/);
+  const data = JSON.stringify({charge: "CH_NEW",cents:3980,job:41,service:"Booking deposit"});
+  const blocked = { getItem(){throw Error("blocked")},setItem(){throw Error("blocked")},removeItem(){throw Error("blocked")} };
+  assert.deepEqual(openReceipt(blocked), []);
+  const readOnly = {getItem(k:string){return k==="dca-paid-receipt"?data:null},setItem(){throw Error("blocked")},removeItem(){}};
+  assert.deepEqual(openReceipt(readOnly), []);
+  assert.deepEqual(openReceipt(readOnly), []);
 });

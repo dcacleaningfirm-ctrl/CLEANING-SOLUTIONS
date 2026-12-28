@@ -252,6 +252,8 @@
       }
 
       var number = String(link.getAttribute("href") || "").replace(/[^0-9]/g, "");
+      // Keep the historical office-number dimension stable after URL normalization.
+      if (number === "14704853123") number = "4704853123";
       var params = marketingParams({
         contact_method: "phone",
         phone_number: number,
