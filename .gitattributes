@@ -1,0 +1,2 @@
+# Keep generated printable resource PDFs byte-for-byte unchanged.
+assets/resources/*.pdf binary

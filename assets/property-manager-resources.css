@@ -1,0 +1,17 @@
+.resource-jump { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; padding-block: 1.4rem; border-bottom: 1px solid rgba(11,11,12,.16); }
+.resource-jump a { font-weight: 700; text-decoration: underline; text-underline-offset: .2em; }
+.resource-guide { scroll-margin-top: 8rem; }
+.resource-guide-alt { background: #f3f0e9; }
+.resource-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem; margin-top: 1.5rem; }
+.resource-grid .form-card { padding: 1.4rem; }
+.resource-grid h3 { margin: 0 0 1rem; }
+.resource-grid ul { padding-left: 1.15rem; margin-bottom: 0; }
+.resource-grid li { margin-bottom: .8rem; line-height: 1.5; }
+.resource-grid li:last-child { margin-bottom: 0; }
+.resource-next { border-top: 1px solid rgba(11,11,12,.17); margin-top: 1.75rem; padding-top: 1.3rem; }
+.resource-next .button { margin: 0 .5rem .6rem 0; }
+.resource-download { text-align: center; }
+.resource-download p { margin-block: .8rem; }
+@media(max-width: 900px) { .resource-grid { grid-template-columns: 1fr; } }
+@media(max-width: 600px) { .resource-guide { scroll-margin-top: 5rem; } .resource-next .button { display: block; width: 100%; margin-right: 0; } }
+@media print { .site-header, .hero-actions, .resource-jump, .resource-next, .resource-download, .site-footer { display: none; } .page-hero, .resource-guide-alt { background: white; color: black; } .page-hero h1, .page-hero p { color: black; } .resource-grid { display: block; } .resource-grid .form-card { break-inside: avoid; margin-bottom: .5rem; box-shadow: none; } }
