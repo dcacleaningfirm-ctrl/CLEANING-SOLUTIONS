@@ -1612,6 +1612,36 @@
     );
   }
 
+  function propertyPhotosSection(kind,id) {
+    if (!hasPerm("dashboard") || (kind==="leads" && !hasPerm("leads")) || (kind==="jobs" && !hasPerm("jobs"))) return "";
+    return '<div class="card" data-property-photos-panel><h3 class="section-title">Customer property photos</h3>' +
+      '<p class="hint">Images customers included with this request. Private office view; not invoice attachments.</p>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-property-photo-open>View photos</button>' +
+      '<div data-property-photo-list role="status" aria-live="polite"></div></div>';
+  }
+  function wirePropertyPhotos(kind,id) {
+    var panel=document.querySelector("[data-property-photos-panel]");if(!panel)return;
+    var button=panel.querySelector("[data-property-photo-open]"),list=panel.querySelector("[data-property-photo-list]");
+    if(!button||!list)return;
+    button.addEventListener("click",function(){
+      if(button.disabled)return;button.disabled=true;list.textContent="Loading photos…";
+      var base=kind+"/"+Number(id)+"/property-photos";
+      api(base).then(function(data){
+        if(!panel.isConnected)return;
+        list.textContent="";
+        if(!Array.isArray(data.photos)||!data.photos.length){list.textContent="No customer photos were attached.";return;}
+        data.photos.forEach(function(photo){
+          if(!Number.isInteger(photo.index)||photo.index<0||photo.index>2)return;
+          if(kind==="jobs"&&(!Number.isSafeInteger(photo.leadId)||photo.leadId<=0))return;
+          var url="/api/manager/"+base+"/"+(kind==="jobs"?photo.leadId+"/":"")+photo.index;
+          var link=document.createElement("a");link.href=url;link.target="_blank";link.rel="noopener";link.title="View customer property photo";
+          var img=document.createElement("img");img.src=url;img.alt="Customer property photo "+(photo.index+1);img.loading="lazy";img.style.maxWidth="180px";img.style.maxHeight="140px";img.style.margin="6px";link.appendChild(img);list.appendChild(link);
+        });
+        button.hidden=true;
+      }).catch(function(){if(panel.isConnected){list.textContent="Photos could not be loaded. Please try again.";button.disabled=false;}});
+    });
+  }
+
   // ---------- one request, opened ----------
   function openLead(id) {
     var drawer = document.getElementById("drawer");
@@ -1705,6 +1735,7 @@
         ? '<div class="lead-notes"><h3 class="section-title">What the customer said</h3><p>' +
           esc(l.customerNotes) + "</p></div>"
         : "") +
+      propertyPhotosSection("leads",l.id) +
       contactActions({ id: l.customerId, phone: l.phone, email: l.email }, null) +
       '<div class="btn-row lead-follow-actions">' +
       '<button type="button" class="btn btn-primary btn-sm" id="l-contacted">Mark contacted</button>' +
@@ -1724,6 +1755,7 @@
       '<form class="note-form" id="l-note"><input type="text" id="l-note-input" placeholder="Add a note…" maxlength="500" /><button class="btn btn-primary btn-sm" type="submit">Add</button></form>' +
       leadFeed(data.events);
 
+    wirePropertyPhotos("leads",l.id);
     var voiceSourceButton = document.getElementById("l-voice-source");
     if (voiceSourceButton) voiceSourceButton.addEventListener("click",function(){editVoiceSource(l);});
     document.getElementById("l-status").addEventListener("change", function () {
@@ -7276,6 +7308,7 @@
         { id: j.customerId, phone: j.customerPhone, email: j.customerEmail },
         j.id
       ) +
+      propertyPhotosSection("jobs",j.id) +
       // The ticket renders itself into this container so it can be reworked
       // without rebuilding the drawer around it.
       '<div id="d-ticket"></div>' +
@@ -7284,6 +7317,7 @@
       '<form class="note-form" id="d-note"><input type="text" id="d-note-input" placeholder="Add a note…" maxlength="500" /><button class="btn btn-primary btn-sm" type="submit">Add</button></form>' +
       activityFeed(data.events);
 
+    wirePropertyPhotos("jobs",j.id);
     document.getElementById("d-status").addEventListener("change", function () {
       patchJob(j.id, { status: this.value });
     });

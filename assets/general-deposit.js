@@ -147,10 +147,14 @@
       };
     }
 
-    fetch("/api/web-booking-deposit", {
+    var photoPreparation = window.DCAPropertyPhotos ? window.DCAPropertyPhotos.prepare(form,{phone:payload.phone,email:payload.email,bookingRef:payload.bookingRef}) : Promise.resolve(null);
+    photoPreparation.then(function(photos){
+      if(photos){payload.propertyPhotoToken=photos.token;payload.propertyPhotoRef=photos.requestRef;}
+      return fetch("/api/web-booking-deposit", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload)
+    });
     })
       .then(function (response) {
         return response.json().catch(function () { return {}; }).then(function (data) {

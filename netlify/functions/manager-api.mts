@@ -9,7 +9,8 @@ import { allowsCustomerJobNotification } from "../../lib/customer-notification-p
 import { checkServiceAddressText } from "../../lib/service-area-check.js";
 import type { Config, Context } from "@netlify/functions";
 import { handleJobInvoice } from "../../lib/job-invoice-routes.js";
-import { and, asc, desc, eq, gte, ilike, inArray, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { propertyPhotoCount, readPropertyPhoto, propertyPhotosEnabled } from "../../lib/property-photos.js";
+import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../../db/index.js";
 import {
@@ -1087,6 +1088,42 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       const fieldLink = fieldPaymentOnly && method === "POST" && /^jobs\/\d+\/invoice\/payment-link$/.test(path);
       if (!allows("customers") && !fieldLink) return denied("customer invoices");
       return handleJobInvoice(req, path, { id: account.id, name: account.name, assignedJobsOnly: fieldLink });
+    }
+
+    // Customer-supplied property pictures are separate from invoice photos.
+    // Every read rechecks a currently-active session and existing permissions;
+    // field staff have no access to customer pictures through either route.
+    const leadPhotoMatch = path.match(/^leads\/(\d+)\/property-photos(?:\/(\d+))?$/);
+    if (leadPhotoMatch && method === "GET") {
+      if (!allows("leads") || !allows("dashboard")) return denied("customer property photos");
+      if (!propertyPhotosEnabled(context)) return json({error:"Property photos are only available on the live DCA website."},{status:404});
+      const leadId = Number(leadPhotoMatch[1]);
+      const [lead] = await db.select({id:leads.id}).from(leads).where(and(eq(leads.id,leadId),isNotNull(leads.customerId)));
+      if (!lead) return json({error:"Request not found"},{status:404});
+      if (leadPhotoMatch[2] !== undefined) {
+        const bytes = await readPropertyPhoto(leadId,Number(leadPhotoMatch[2]));
+        return bytes ? new Response(bytes,{headers:{"content-type":"image/jpeg","cache-control":"private, no-store","x-content-type-options":"nosniff","content-disposition":"inline"}}) : json({error:"Photo not found"},{status:404});
+      }
+      const count = await propertyPhotoCount(leadId);
+      return json({photos:Array.from({length:count},(_,index)=>({index}))});
+    }
+    const jobPhotoMatch = path.match(/^jobs\/(\d+)\/property-photos(?:\/(\d+)\/(\d+))?$/);
+    if (jobPhotoMatch && method === "GET") {
+      if (!allows("jobs") || !allows("dashboard")) return denied("customer property photos");
+      if (!propertyPhotosEnabled(context)) return json({error:"Property photos are only available on the live DCA website."},{status:404});
+      const jobId = Number(jobPhotoMatch[1]);
+      const [job] = await db.select({id:jobs.id}).from(jobs).where(eq(jobs.id,jobId));
+      if (!job) return json({error:"Job not found"},{status:404});
+      if (jobPhotoMatch[2] !== undefined) {
+        const leadId = Number(jobPhotoMatch[2]);
+        const [lead] = await db.select({id:leads.id}).from(leads).where(and(eq(leads.id,leadId),eq(leads.jobId,jobId),isNotNull(leads.customerId)));
+        if (!lead) return json({error:"Photo not found"},{status:404});
+        const bytes = await readPropertyPhoto(leadId,Number(jobPhotoMatch[3]));
+        return bytes ? new Response(bytes,{headers:{"content-type":"image/jpeg","cache-control":"private, no-store","x-content-type-options":"nosniff","content-disposition":"inline"}}) : json({error:"Photo not found"},{status:404});
+      }
+      const linked = await db.select({id:leads.id}).from(leads).where(and(eq(leads.jobId,jobId),isNotNull(leads.customerId))).limit(20);
+      const groups=await Promise.all(linked.map(async l=>Array.from({length:await propertyPhotoCount(l.id)},(_,index)=>({leadId:l.id,index}))));
+      return json({photos:groups.flat()});
     }
 
     // --- Dashboard -------------------------------------------------------
@@ -3538,7 +3575,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       }
 
       try {
-        const result = await retryIntakeFailure(failure);
+        const result = await retryIntakeFailure(failure,propertyPhotosEnabled(context));
         await db.insert(leadEvents).values({
           leadId: result.lead.id,
           employeeId: account.id,

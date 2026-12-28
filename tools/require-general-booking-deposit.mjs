@@ -38,7 +38,7 @@ replaceRequired(
 injectOnce(
   "book/review.html",
   '  <script src="/assets/site.js" defer></script>\n',
-  '  <script src="/assets/general-deposit.js?v=2" defer></script>\n'
+  '  <script src="/assets/general-deposit.js?v=4" defer></script>\n'
 );
 
 replaceRequired(
@@ -60,7 +60,7 @@ replaceRequired(
 injectOnce(
   "quote.html",
   '  <script src="/assets/site.js" defer></script>\n',
-  '  <script src="/assets/general-deposit.js?v=2" defer></script>\n'
+  '  <script src="/assets/general-deposit.js?v=4" defer></script>\n'
 );
 
 replaceRequired(
@@ -76,7 +76,7 @@ replaceRequired(
 injectOnce(
   "move-cleaning-specials.html",
   '  <script src="/assets/site.js" defer></script>\n',
-  '  <script src="/assets/general-deposit.js?v=3" defer></script>\n'
+  '  <script src="/assets/general-deposit.js?v=4" defer></script>\n'
 );
 
 console.log("Unified server-verified booking deposit hooks installed on review, special, and move-cleaning checkout pages.");

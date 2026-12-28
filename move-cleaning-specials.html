@@ -38,6 +38,8 @@
       <div class="container" data-move-promotion-panel>
         <form class="estimate-form" name="quick-estimate" method="POST" action="/thank-you" netlify-honeypot="bot-field" data-move-promotion-form data-netlify-submit="/">
           <input type="hidden" name="form-name" value="quick-estimate">
+          <input type="hidden" name="property_photo_token" value="">
+          <input type="hidden" name="property_photo_ref" value="">
           <input type="hidden" name="promotion_name" value="Essential Clean">
           <input type="hidden" name="promotion_quantity" value="1">
           <input type="hidden" name="promotion_quantity_label" value="Cleaning package">
@@ -145,6 +147,13 @@
                   <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required></div>
                   <div class="field"><label for="contact-method">Contact preference</label><select id="contact-method" name="contact_method" required><option value="Phone">Phone</option><option value="Email">Email</option></select></div>
                   <div class="field field-full"><label for="customer-notes">Customer notes <span class="field-optional">optional</span></label><textarea id="customer-notes" name="customer_notes" placeholder="Access instructions, buildup concerns, appliance details, carpet concerns or anything else that may affect the scope."></textarea></div>
+                <div class="field field-full" data-property-photo-field hidden>
+                  <label for="move-property-photos">Property photos (optional)</label>
+                  <input id="move-property-photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" multiple data-property-photo-input aria-describedby="move-property-photos-help">
+                  <small id="move-property-photos-help">Choose up to three clear pictures of the areas needing work. We resize photos for secure upload. JPG, PNG and WebP work best; if an iPhone HEIC/HEIF photo fails, choose a JPEG or screenshot. Avoid personal documents, people and sensitive details. Photos are private to authorized DCA office staff and are not required to book.</small>
+                  <button type="button" class="button button-ghost" data-property-photo-remove>Remove photos</button>
+                  <small data-property-photo-status role="status" aria-live="polite"></small>
+                </div>
                   <div class="field field-full"><label class="consent-check"><input type="checkbox" name="terms_acknowledged" value="Yes" required><span>I understand this is a starting planning estimate for the stated small vacant-unit scope. Final pricing depends on size, condition, requested services and scope confirmation. Larger or extra work needs a separate quote. I have read the <a href="/service-terms" target="_blank" rel="noopener">service terms and limitations</a>.</span></label></div>
                   <div class="field field-full"><p class="form-intro"><strong>Service contact:</strong> By submitting this estimate, you authorize DCA Cleaning Solutions to contact you about this specific service request by phone or email. This does not enroll you in promotional text messages.</p></div>
                   <div class="field field-full"><label class="consent-check"><input type="checkbox" name="sms_marketing_consent" value="Yes"><span><strong>Optional:</strong> I agree to receive recurring promotional SMS/text messages from DCA Cleaning Solutions at the mobile number provided, including cleaning specials, discounts and returning-customer offers. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of purchasing or receiving services. See our <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="/service-terms" target="_blank" rel="noopener">Terms &amp; Conditions</a>.</span></label></div>
@@ -187,5 +196,6 @@
   <script src="/data/pricing.js" defer></script>
   <script src="/assets/site.js" defer></script>
   <script src="/assets/booking-weekdays.js" defer></script>
+<script src="/assets/property-photos.js?v=1" defer></script>
 </body>
 </html>
