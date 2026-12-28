@@ -8,6 +8,15 @@ test("source report excludes conflicting receipt identity and uses fresh active 
   assert.match(source,/count\(distinct source_key\)=1 then min\(source_key\) else 'unknown — conflicting attribution'/);
   assert.match(source,/account.mustChangePin \|\| !can\(account.role, "reports"\)/);
 });
+test("scorecard and dashboard share the explicit test-lead exclusion",()=>{
+  assert.match(source,/submitted_at >= \${since}.*and \(\${genuineLeadSql}\)/);
+  assert.match(source,/lead_rows as \([\s\S]*?and \(\${genuineLeadSql}\)/);
+  assert.match(source,/having not bool_or\(\${genuineLeadSql}\)/);
+  assert.match(source,/not exists \(select 1 from test_only_jobs t where t.job_id=j.id\)/);
+  const manager=readFileSync(new URL("../netlify/functions/manager-api.mts",import.meta.url),"utf8");
+  const counters=manager.slice(manager.indexOf("// --- The intake counters"),manager.indexOf("// The counts everyone entitled"));
+  assert.equal((counters.match(/genuineLeadSql/g)||[]).length,5);
+});
 test("synthetic Postgres scorecard counts deduped net jobs and leaves disputed/unknown attribution uncredited",async t=>{
   // PGlite is an optional isolated local test tool, not a production dependency.
   let PGlite:any;
@@ -18,7 +27,7 @@ test("synthetic Postgres scorecard counts deduped net jobs and leaves disputed/u
     await pg.exec(`
 create table employees(id integer primary key,role text,active boolean,must_change_pin boolean);
 create table jobs(id integer primary key,customer_id integer,source text,status text,price_cents integer,created_at timestamp,completed_at timestamp);
-create table leads(id integer primary key,job_id integer,source text,source_ref text,raw jsonb,campaign text,promotion_code text,submitted_at timestamp);
+create table leads(id integer primary key,job_id integer,source text,source_ref text,raw jsonb,campaign text,promotion_code text,submitted_at timestamp,customer_name text,service text,customer_notes text);
 create table payments(id integer primary key,job_id integer,customer_id integer,provider text,provider_ref text,amount_cents integer,status text,note text,created_at timestamp);
 insert into employees values(1,'owner',true,false);
 insert into jobs values (1,1,'website','completed',10000,now(),now()),(2,2,'website','completed',10000,now(),now()),(3,3,'website','completed',10000,now(),now()),(4,4,'website','completed',10000,now(),now()),(5,5,'website','scheduled',10000,now(),null);
@@ -91,6 +100,32 @@ insert into payments values
     const sq=await sqResponse.json();
     assert.equal(sq.weekly.find((x:any)=>x.key==="square").requests,2);
     assert.equal(sq.weekly.find((x:any)=>x.key==="square").completedPaid,0);
+    // Keep explicit integration tests available for audit but out of the
+    // real lead/booking totals. Also exclude a job attached only to tests,
+    // without losing a genuine job which happens to have a test lead linked.
+    await pg.exec(`
+      insert into jobs values (7,7,'website','completed',5000,now(),now());
+      insert into payments values (9,7,7,'clover','TEST1',5000,'paid','Staff card payment verified through Clover. Reference TEST1',now());
+      insert into leads values
+        (12,null,'other','meta:1741004177378920','{}','Facebook Lead Ads',null,now(),'TEST — DO NOT SCHEDULE — DCA Meta verification','Cleaning inquiry',null),
+        (13,null,'website','test-web','{}','test-campaign',null,now(),'Sample person','test - do not schedule',null),
+        (14,7,'phone','gv-office:'||repeat('c',64),'{"googleVoiceCall":{"provider":"google_voice_manual","source":"bbb","evidenceKind":"caller_stated","evidenceRef":"test only"}}','test-campaign',null,now(),'Sample person','Cleaning','TEST — DO NOT SCHEDULE'),
+        (15,1,'other','meta:fake-mixed','{}','test-campaign',null,now(),'TEST - DO NOT SCHEDULE','Cleaning',null),
+        (16,null,'website','real-test-name','{}','Ordinary cleaning',null,now(),'Testa Family','Carpet cleaning',null);
+    `);
+    const testResponse=await handler(new Request("https://example.test/api/source-performance"),{} as any);
+    assert.equal(testResponse.status,200);
+    const testData=await testResponse.json();
+    assert.equal(sum(testData.weekly,"requests"),sum(sq.weekly,"requests")+1);
+    assert.equal(sum(testData.sources,"leads"),sum(sq.sources,"leads")+1);
+    assert.equal(sum(testData.weekly,"completedPaid"),sum(sq.weekly,"completedPaid"));
+    assert.equal(sum(testData.weekly,"confirmedCapturePaid"),sum(sq.weekly,"confirmedCapturePaid"));
+    assert.equal(sum(testData.sources,"revenueCents"),sum(sq.sources,"revenueCents"));
+    assert.deepEqual(testData.googleVoiceCalls,sq.googleVoiceCalls);
+    assert.ok(!testData.sources.some((x:any)=>x.key==="Facebook / Instagram Lead Ads"));
+    assert.ok(!testData.campaigns.some((x:any)=>x.key==="test-campaign"||x.key==="Facebook Lead Ads"));
+    assert.equal(testData.campaigns.find((x:any)=>x.key==="Ordinary cleaning").leads,1);
+    assert.equal((await pg.query("select count(*)::int as n from leads where id between 12 and 16")).rows[0].n,5);
     await pg.exec("drop table source_funnel_events");
     const legacy=await handler(new Request("https://example.test/api/source-performance"),{} as any);
     assert.equal(legacy.status,200);

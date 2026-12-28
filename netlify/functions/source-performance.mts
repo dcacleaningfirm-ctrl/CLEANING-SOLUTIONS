@@ -3,6 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { employees, jobs, leads, payments } from "../../db/schema.js";
 import { can, readSessionCookie } from "../../lib/manager-session.js";
+import { genuineLeadSql } from "../../lib/lead-test.js";
 
 const PERIOD_DAYS = 90;
 
@@ -67,7 +68,7 @@ export default async (req: Request, _context: Context) => {
       key:sql<string>`key`, leads:sql<number>`sum(lead_count)::int`, bookings:sql<number>`sum(booking_count)::int`,
       revenueCents:sql<number>`coalesce(sum(revenue_cents),0)::int`
     }).from(sql`(
-      with matching as (select id, job_id, source_ref, source, ${key} as key from leads where submitted_at >= ${since} and submitted_at <= now() at time zone 'UTC'),
+      with matching as (select id, job_id, source_ref, source, ${key} as key from leads where submitted_at >= ${since} and submitted_at <= now() at time zone 'UTC' and (${genuineLeadSql})),
       unique_leads as (select case when count(distinct key)=1 then min(key) else 'unknown — conflicting attribution' end as key
         from matching group by case when nullif(trim(source_ref),'') is null then 'lead:'||id::text else source||':'||trim(source_ref) end),
       lead_counts as (select key,count(*) as n from unique_leads group by key),
@@ -95,7 +96,10 @@ export default async (req: Request, _context: Context) => {
       select date_trunc('week', now() at time zone 'America/New_York')
         at time zone 'America/New_York' at time zone 'UTC' as start_at, now() at time zone 'UTC' as end_at
     ), lead_rows as (
-      select id,job_id,source_ref,source,submitted_at,${sourceKey} as source_key from leads where submitted_at<=now() at time zone 'UTC'
+      select id,job_id,source_ref,source,submitted_at,${sourceKey} as source_key from leads where submitted_at<=now() at time zone 'UTC' and (${genuineLeadSql})
+    ), test_only_jobs as (
+      select job_id from leads where job_id is not null group by job_id
+      having not bool_or(${genuineLeadSql})
     ), attributed as (
       select job_id,case when count(distinct source_key)=1 then min(source_key) else 'unknown — conflicting attribution' end as source_key
       from lead_rows where job_id is not null group by job_id
@@ -109,7 +113,8 @@ export default async (req: Request, _context: Context) => {
         min(r.created_at) filter(where r.collected >= ceil(j.price_cents*0.20)) as deposit_at,
         coalesce(max(r.net),0) as net, coalesce(max(r.confirmed_capture_net),0) as confirmed_capture_net
       from jobs j left join running r on r.job_id=j.id left join attributed a on a.job_id=j.id
-      where j.status not in ('cancelled','payment_pending') group by j.id,a.source_key
+      where j.status not in ('cancelled','payment_pending')
+        and not exists (select 1 from test_only_jobs t where t.job_id=j.id) group by j.id,a.source_key
     )
     select source_key,'request' as stage from (
       select case when count(distinct source_key)=1 then min(source_key) else 'unknown — conflicting attribution' end as source_key,
@@ -142,7 +147,7 @@ export default async (req: Request, _context: Context) => {
     source: verifiedVoiceSource,
     calls: sql<number>`count(distinct ${leads.sourceRef})::int`
   }).from(leads)
-    .where(sql`${verifiedVoiceRef} and ${leads.submittedAt} between
+    .where(sql`(${genuineLeadSql}) and ${verifiedVoiceRef} and ${leads.submittedAt} between
       (date_trunc('week',now() at time zone 'America/New_York') at time zone 'America/New_York' at time zone 'UTC') and now() at time zone 'UTC'`)
     .groupBy(verifiedVoiceSource).orderBy(verifiedVoiceSource);
   const [sources, campaignRows, weekly, funnelEvidence, googleVoiceCalls] = await Promise.all([aggregate(sourceKey), aggregate(campaignKey,true), weeklyQuery, funnel,voiceEvidence]);

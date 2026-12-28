@@ -191,20 +191,8 @@ function dateText(value: unknown): string | null {
   return clean;
 }
 
-// Requests deliberately labelled as tests. The console badges them and refuses
-// to hand them to anything that would charge a card, so an end-to-end check of
-// the intake can be run against the live site without a crew being sent out.
-export function isTestLead(row: {
-  customerName?: string | null;
-  customerNotes?: string | null;
-  service?: string | null;
-}): boolean {
-  const haystack = [row.customerName, row.service, row.customerNotes]
-    .filter(Boolean)
-    .join(" ")
-    .toUpperCase();
-  return haystack.includes("TEST - DO NOT SCHEDULE") || haystack.includes("TEST — DO NOT SCHEDULE");
-}
+// Keep the existing public helper available for the console and command center.
+export { isTestLead } from "./lead-test.js";
 
 // --- Service-area routing -------------------------------------------------
 
