@@ -1411,3 +1411,16 @@ tbody tr.clickable:hover { background: var(--surface-2); }
 .calls-pin-toggle { min-height: 44px; white-space: nowrap; }
 .calls-pin-toggle[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); }
 .pinned-calls:focus-visible, .calls-pin-toggle:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+/* Office intake qualification (read-only guidance in the existing inbox). */
+.lead-intake-controls { display: flex; align-items: end; flex-wrap: wrap; gap: .7rem 1rem; margin: 0 0 .9rem; }
+.lead-intake-controls .field { min-width: min(100%, 13rem); }
+.lead-intake-controls .hint { flex: 1; min-width: min(100%, 15rem); }
+.lead-intake-cell { display: grid; gap: .2rem; min-width: 11rem; max-width: 19rem; }
+.lead-intake-cell strong { font-size: .85rem; }
+.lead-intake-cell small { display: block; color: var(--muted); font-size: .75rem; line-height: 1.35; }
+.lead-intake-cell .intake-due { color: var(--amber); }
+.lead-intake-cell .intake-new { color: var(--sky); }
+.lead-intake-cell .intake-closed { color: var(--muted); }
+.lead-intake-drawer { margin: .8rem 0; padding: .8rem; }
+.lead-intake-drawer .lead-intake-cell { max-width: none; margin-bottom: .4rem; }

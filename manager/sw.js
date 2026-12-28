@@ -7,7 +7,7 @@
  *
  * Bump VERSION to push a new shell to every installed phone.
  */
-var VERSION = "dca-manager-v38-private-property-photos";
+var VERSION = "dca-manager-v39-structured-intake";
 var SHELL = [
   "/manager/",
   "/manager/manager.css",

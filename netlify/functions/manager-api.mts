@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { storeOfficeCall } from "../../lib/google-voice-call-store.js";
-import { GV_CALL_FORM, GV_CALL_PREFIX, GV_SOURCES, isOfficeCall, matchesOfficeCustomer, readOfficeCall, readOfficeCallSource } from "../../lib/google-voice-call.js";
+import { GV_CALL_FORM, GV_CALL_PREFIX, GV_SOURCES, isOfficeCall, matchesOfficeCustomer, officePhone, readOfficeCall, readOfficeCallSource } from "../../lib/google-voice-call.js";
 import { alertJobAssignment, queueOfficeRecordedPaymentAlert, queueOwnerActivity } from "../../lib/owner-push.js";
 import { ownerMutationActivity } from "../../lib/owner-activity.js";
 import { createInvoicePaymentLink, prepareInvoiceAttempt, recordInvoicePayment, recordInvoicePaymentFailure } from "../../lib/invoice-payment.js";
@@ -3611,6 +3611,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       const q = (url.searchParams.get("q") || "").trim();
       const zone = (url.searchParams.get("zone") || "").trim();
       const attention = (url.searchParams.get("attention") || "").trim();
+      const intakeOrder = url.searchParams.get("sort") === "priority";
       const pageParam = url.searchParams.get("page");
       const page = Math.max(1, Math.min(10000, /^\d{1,5}$/.test(pageParam || "") ? Number(pageParam) : 1));
       const pageSize = pageParam === null ? 300 : 50;
@@ -3686,7 +3687,32 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       const listFilter =
         baseFilter && statusFilter ? and(baseFilter, statusFilter) : statusFilter || baseFilter;
 
-      const rows = await db
+      // Intake ordering is read-only. Explicit tests and closed requests come last.
+      // A service placeholder is not a confirmed service; a phone OR email and
+      // a city OR ZIP are sufficient for initial qualification, not booking.
+      const needsDetails = sql`(
+        lower(trim(coalesce(${leads.customerName}, ''))) in ('', 'unnamed request')
+        or trim(coalesce(${leads.customerName}, '')) = trim(coalesce(${leads.phone}, ''))
+        or lower(trim(coalesce(${leads.customerName}, ''))) = lower(trim(coalesce(${leads.email}, '')))
+        or (trim(coalesce(${leads.customerName}, '')) ~ '^[+0-9 ().-]+$'
+          and length(regexp_replace(${leads.customerName}, '[^0-9]', '', 'g')) >= 10)
+        or (trim(coalesce(${leads.phone}, '')) = '' and trim(coalesce(${leads.email}, '')) = '')
+        or lower(trim(coalesce(${displayService}, ''))) in ('', 'cleaning inquiry', 'customer text reply', 'missed / unanswered call', 'unknown', 'not specified', 'general inquiry')
+        or (trim(coalesce(${leads.city}, '')) = '' and trim(coalesce(${leads.zip}, '')) = '')
+      )`;
+      const rank = sql<number>`case
+        when not (${genuineLeadSql}) or ${leads.status} in ('scheduled','completed','lost') then 4
+        when (${leads.nextFollowUpAt} <= now() or
+          (${leads.nextFollowUpAt} is null and (
+            (${leads.status} = 'new' and coalesce(${leads.updatedAt}, ${leads.submittedAt}) <= now() - interval '15 minutes')
+            or (${leads.status} = 'contacted' and coalesce(${leads.updatedAt}, ${leads.submittedAt}) <= now() - interval '24 hours')
+            or (${leads.status} = 'estimate_sent' and coalesce(${leads.updatedAt}, ${leads.submittedAt}) <= now() - interval '48 hours')
+          ))) then 0
+        when ${leads.nextFollowUpAt} > now() then 3
+        when ${needsDetails} then 1
+        when ${leads.status} = 'new' then 2
+        else 3 end`;
+      const leadQuery = db
         .select({
           id: leads.id,
           customerId: leads.customerId,
@@ -3718,10 +3744,18 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         })
         .from(leads)
         .leftJoin(employees, eq(leads.assignedTo, employees.id))
-        .where(listFilter)
-        .orderBy(desc(leads.submittedAt), desc(leads.id))
-        .limit(pageSize)
-        .offset((page - 1) * pageSize);
+        .where(listFilter);
+      // Sort before pagination so older overdue requests cannot be buried on
+      // later pages. Existing API callers keep the historical newest-first order.
+      const rows = intakeOrder
+        ? await leadQuery
+          .orderBy(asc(rank), sql`case when ${rank} < 4 then ${leads.submittedAt} end asc nulls last`, desc(leads.submittedAt), desc(leads.id))
+          .limit(pageSize)
+          .offset((page - 1) * pageSize)
+        : await leadQuery
+          .orderBy(desc(leads.submittedAt), desc(leads.id))
+          .limit(pageSize)
+          .offset((page - 1) * pageSize);
 
       const countRows = await db
         .select({ status: leads.status, count: sql<number>`cast(count(*) as int)` })
@@ -3850,6 +3884,28 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       });
       if (!amended) return json({error:"Verified Google Voice call not found."},{status:404});
       return json(await loadLead(id));
+    }
+
+    // Exact, lead-bound caller suggestion. This is not a customer lookup
+    // directory: the existing customer permission remains required and the
+    // only phone queried is the caller already recorded on that lead.
+    const callerMatch = path.match(/^leads\/(\d+)\/caller-match$/);
+    if (callerMatch && method === "GET") {
+      if (!allows("leads") || !allows("customers")) return denied("the customer database");
+      const [request] = await db.select().from(leads).where(eq(leads.id, Number(callerMatch[1]))).limit(1);
+      if (!request || request.source !== "phone" || isTestLead(request)) return json({ match: null });
+      const phone = officePhone(request.phone);
+      if (!phone) return json({ match: null });
+      const normalized = (column: typeof customers.phone | typeof customers.altPhone) =>
+        sql`(${column} ~ '^[+0-9 ().-]+$' and regexp_replace(${column}, '[^0-9]', '', 'g') in (${phone}, ${"1" + phone}))`;
+      const matches = await db.select({ id: customers.id, name: customers.name, phone: customers.phone, altPhone: customers.altPhone, email: customers.email })
+        .from(customers).where(or(normalized(customers.phone), normalized(customers.altPhone))).limit(2);
+      if (matches.length !== 1) return json({ match: null, ambiguous: matches.length > 1 });
+      const match = matches[0];
+      if (request.customerId && request.customerId !== match.id) return json({ match: null, ambiguous: true });
+      if (!matchesOfficeCustomer(match, match.name, request.phone) || officePhone(match.name) || match.name === match.email ||
+          match.name.toLowerCase() === "unnamed request") return json({ match: null });
+      return json({ match: { name: match.name, email: match.email } });
     }
 
     const leadMatch = path.match(/^leads\/(\d+)$/);
