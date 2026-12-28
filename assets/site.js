@@ -897,6 +897,13 @@
        no-JavaScript fallback, while new catalog promotions automatically join
        the same booking and submission flow. */
     var requested = (new URLSearchParams(window.location.search).get("code") || "").trim().toUpperCase();
+    // Old direct quote links must not select an unrelated package; these three
+    // offers need the dedicated form to capture the small vacant-unit scope.
+    var requestedOffer = special(requested);
+    if (requestedOffer && requestedOffer.kind === "move") {
+      window.location.replace("/move-cleaning-specials" + window.location.search + "#request");
+      return;
+    }
     var retiredOffer = form.querySelector("[data-retired-offer]");
     if (retiredOffer && requested === "CARPET431") retiredOffer.hidden = false;
 
@@ -1195,6 +1202,27 @@
     var status = form.querySelector("[data-move-promotion-status]");
     var button = form.querySelector("button[type='submit']");
     var submitting = false;
+    var secureCheckout = Boolean(document.querySelector("script[src*='/assets/general-deposit.js']"));
+    var scopeStatus = document.querySelector("[data-move-scope-status]");
+
+    function scopeValue(name) {
+      var field = form.elements[name];
+      return field ? String(field.value || "").trim() : "";
+    }
+
+    function scopeNeedsQuote(offer) {
+      var bedrooms = scopeValue("bedrooms");
+      var bathrooms = scopeValue("bathrooms");
+      var sqft = scopeValue("approximate_square_footage");
+      var carpeted = scopeValue("carpeted_areas");
+      var condition = scopeValue("property_condition");
+      if (!bedrooms || !bathrooms || !sqft || !carpeted || !condition) return true;
+      return Number(bedrooms) > 1 || Number(bathrooms) > 1 || Number(sqft) > 1000
+        || (offer.code === "MOVE599" && Number(carpeted) > 3)
+        || condition !== "Light" && condition !== "Moderate"
+        || scopeValue("property_ready") !== "Yes"
+        || scopeValue("scope_extras") !== "No";
+    }
 
     var requestedCode = new URLSearchParams(window.location.search).get("code");
     if (requestedCode) {
@@ -1232,7 +1260,19 @@
       var offer = selectedOffer();
       if (!offer) return;
       var formatted = formatPrice(offer.price + (pricing.environmentalFee ?? 25));
-      var breakdown = offer.name + " (" + offer.code + ") — starting planning estimate: " + formatted + " including environmental fee";
+      var quoteOnly = scopeNeedsQuote(offer);
+      form.dataset.moveQuoteOnly = String(quoteOnly);
+      if (button && secureCheckout && !submitting) {
+        button.textContent = quoteOnly ? "Request my planning estimate" : "Continue to secure deposit";
+      }
+      if (scopeStatus) scopeStatus.textContent = quoteOnly
+        ? "We will confirm a tailored quote before requesting any deposit if the property details are incomplete or exceed the small-unit scope."
+        : "Your entries fit the starting scope. You can continue to a secure 20% Clover deposit; we confirm final work and timing with you.";
+      var breakdown = offer.name + " (" + offer.code + ") — starting planning estimate: " + formatted + " including environmental fee"
+        + (quoteOnly ? "; custom quote required before deposit" : "");
+      setHidden("notes", "Vacant, cleared, utilities on: " + (scopeValue("property_ready") || "unspecified")
+        + "; extra services: " + (scopeValue("scope_extras") || "unspecified")
+        + (quoteOnly ? "; custom quote required before deposit." : "."));
 
       setHidden("promotion_name", offer.name);
       setHidden("promotion_quantity", "1");

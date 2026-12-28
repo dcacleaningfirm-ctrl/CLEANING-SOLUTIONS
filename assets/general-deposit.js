@@ -89,6 +89,9 @@
     if (!form || !form.matches) return;
     var kind = formKind(form);
     if (!kind) return;
+    // Scope-exceeding move requests stay in the existing quote intake flow and
+    // never create a scheduled job or Clover payment link at a starting price.
+    if (form.matches("[data-move-promotion-form]") && form.dataset.moveQuoteOnly !== "false") return;
 
     // CARPET199 on /quote is already intercepted earlier by meta-pixel.js. The
     // endpoint now server-prices that legacy payload too. Every other checkout
@@ -130,6 +133,19 @@
       customerNotes: customerNotes(form),
       attribution: attribution()
     };
+
+    if (form.matches("[data-move-promotion-form]")) {
+      payload.moveScope = {
+        bedrooms: value(form, "bedrooms"),
+        bathrooms: value(form, "bathrooms"),
+        squareFootage: value(form, "approximate_square_footage"),
+        carpetedAreas: value(form, "carpeted_areas"),
+        condition: value(form, "property_condition"),
+        propertyReady: value(form, "property_ready"),
+        extras: value(form, "scope_extras"),
+        moveType: value(form, "move_type")
+      };
+    }
 
     fetch("/api/web-booking-deposit", {
       method: "POST",

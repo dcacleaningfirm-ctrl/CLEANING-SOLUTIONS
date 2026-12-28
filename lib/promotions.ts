@@ -108,25 +108,25 @@ export const PROMOTIONS: readonly Promotion[] = Object.freeze([
     code: "MOVE249",
     kind: "move",
     name: "Essential Clean",
-    price: 249,
+    price: 324,
     path: "/move249",
-    summary: "Standard turnover cleaning for an empty home or apartment."
+    summary: "Small vacant unit, up to 1,000 sq. ft., one bedroom and one bathroom; kitchen, bathrooms, surfaces and floors."
   },
   {
     code: "MOVE399",
     kind: "move",
     name: "Deep Clean",
-    price: 399,
+    price: 524,
     path: "/move399",
-    summary: "Detailed turnover cleaning for properties needing extra attention."
+    summary: "Small vacant unit detailed reset, including empty cabinets and standard appliance interiors; up to 1,000 sq. ft., one bedroom and one bathroom."
   },
   {
     code: "MOVE599",
     kind: "move",
     name: "Complete Turnover",
-    price: 599,
+    price: 774,
     path: "/move599",
-    summary: "Whole-property turnover cleaning with professional carpet extraction."
+    summary: "Small vacant unit detailed reset plus up to three standard carpeted areas; up to 1,000 sq. ft., one bedroom and one bathroom."
   }
 ] as const);
 

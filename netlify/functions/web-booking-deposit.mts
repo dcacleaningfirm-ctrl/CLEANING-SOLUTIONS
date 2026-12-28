@@ -3,6 +3,7 @@ import type { Config, Context } from "@netlify/functions";
 import { db } from "../../db/index.js";
 import { customers, jobEvents, jobItems, jobs, leadEvents, leads } from "../../db/schema.js";
 import { calculateCheckout } from "../../lib/checkout-pricing.js";
+import { MOVE_TURNOVER_CODES, turnoverScopeError } from "../../lib/move-turnover-scope.js";
 import { ingestLead } from "../../lib/lead-intake.js";
 import { ensureVoicePaymentLink, voicePaymentUrl } from "../../lib/voice-payment.js";
 import { checkServiceAddress } from "../../lib/service-area-check.js";
@@ -72,6 +73,7 @@ export default async (req: Request, _context: Context) => {
   // the only amount that can create a DCA Pro job or Clover deposit link.
   const totalCents = pricing.totalCents;
   const depositCents = pricing.depositCents;
+  const moveTurnover = MOVE_TURNOVER_CODES.has(promotionCode);
 
   const [existing] = await db
     .select({ id: leads.id, jobId: leads.jobId, customerId: leads.customerId })
@@ -80,22 +82,39 @@ export default async (req: Request, _context: Context) => {
     .limit(1);
 
   if (existing?.jobId && existing.customerId) {
+    // Honor the original job amount when someone retries a move checkout
+    // after a catalog change, not the newly published price.
+    const bookedMove = moveTurnover ? (await db.select({ priceCents: jobs.priceCents })
+      .from(jobs).where(eq(jobs.id, existing.jobId)).limit(1))[0] : null;
+    const originalTotal = bookedMove?.priceCents ?? totalCents;
+    const originalDeposit = moveTurnover ? Math.ceil(originalTotal * 0.20) : depositCents;
     const payment = await ensureVoicePaymentLink({
       jobId: existing.jobId,
       customerId: existing.customerId,
-      amountCents: depositCents
+      amountCents: originalDeposit
     });
     return Response.json({
       ok: true,
       duplicate: true,
       leadId: existing.id,
       jobId: existing.jobId,
-      totalCents,
-      depositCents,
+      totalCents: originalTotal,
+      depositCents: originalDeposit,
       serverPriced: true,
       paymentUrl: voicePaymentUrl(payment.token)
     });
   }
+
+  const scopeError = turnoverScopeError(promotionCode, body.moveScope);
+  if (scopeError) return Response.json({ error: scopeError }, { status: 400 });
+  const submittedScope = moveTurnover ? body.moveScope as Record<string, unknown> : null;
+  const moveScope = submittedScope ? {
+    bedrooms: Number(submittedScope.bedrooms), bathrooms: Number(submittedScope.bathrooms),
+    squareFootage: Number(submittedScope.squareFootage), carpetedAreas: Number(submittedScope.carpetedAreas),
+    condition: String(submittedScope.condition), propertyReady: "Yes", extras: "No",
+    moveType: String(submittedScope.moveType)
+  } : null;
+  const scopeNotes = moveScope ? `Small vacant unit: ${moveScope.moveType}; ${moveScope.bedrooms} bedroom(s), ${moveScope.bathrooms} bathroom(s), ${moveScope.squareFootage} sq. ft., ${moveScope.carpetedAreas} carpeted area(s), ${moveScope.condition} condition; vacant/ready confirmed, no extra work requested.` : "";
 
   const campaign = clean(
     attribution.utm_campaign || (pricing.promotionCode ? pricing.promotionCode.toLowerCase() : "direct-web-booking"),
@@ -120,12 +139,12 @@ export default async (req: Request, _context: Context) => {
     serviceDetail: `${pricing.serviceDetail}; server-priced checkout`,
     promotionCode: pricing.promotionCode || undefined,
     promotionName: pricing.promotionCode ? pricing.serviceName : undefined,
-    quantities: pricing.quantities,
+    quantities: moveScope ? { ...pricing.quantities, bedrooms: Number(moveScope.bedrooms), bathrooms: Number(moveScope.bathrooms), approximate_square_footage: Number(moveScope.squareFootage), carpeted_areas: Number(moveScope.carpetedAreas), move_packages: 1 } : pricing.quantities,
     subtotalCents: totalCents,
     totalCents,
     requestedDate: preferredDate || null,
     requestedTime: preferredTime || null,
-    customerNotes: customerNotes || `Website booking. 20% deposit of $${(depositCents / 100).toFixed(2)} required before appointment confirmation.`,
+    customerNotes: [scopeNotes, customerNotes || `Website booking. 20% deposit of $${(depositCents / 100).toFixed(2)} required before appointment confirmation.`].filter(Boolean).join(" "),
     raw: {
       channel: "website",
       bookingRef,
@@ -134,7 +153,8 @@ export default async (req: Request, _context: Context) => {
       serverPriced: true,
       orderMode: clean(body.orderMode, 20) || (pricing.promotionCode ? "special" : "general"),
       checkoutQuantities: pricing.quantities,
-      checkoutTreatments: pricing.treatments
+      checkoutTreatments: pricing.treatments,
+      ...(moveScope ? { moveScope } : {})
     }
   });
 
@@ -172,7 +192,7 @@ export default async (req: Request, _context: Context) => {
       source: "website",
       bookedBy: null,
       address,
-      notes: `Server-priced website appointment hold pending 20% deposit. Preferred date: ${preferredDate || "not selected"}; preferred arrival: ${preferredTime || "no preference"}. Booking ref ${bookingRef}. ${pricing.serviceDetail}`
+      notes: `Server-priced website appointment hold pending 20% deposit. Preferred date: ${preferredDate || "not selected"}; preferred arrival: ${preferredTime || "no preference"}. Booking ref ${bookingRef}. ${pricing.serviceDetail} ${scopeNotes}`
     })
     .returning({ id: jobs.id });
 
