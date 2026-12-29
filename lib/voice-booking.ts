@@ -1,5 +1,7 @@
 import { checkServiceAddressText } from "./service-area-check.js";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { reserveVoiceBooking, dispatchReservedSms } from "./voice-booking-guard.js";
+import { getStore } from "@netlify/blobs";
 import { db } from "../db/index.js";
 import {
   customers,
@@ -20,6 +22,7 @@ import {
   appointmentTime,
   money,
   quoteForVoiceState,
+  stateIsBookable,
   windowLabel,
   type VoiceCallState
 } from "./voice-agent.js";
@@ -42,7 +45,7 @@ function capacity(): number {
   return Number.isInteger(value) && value > 0 && value <= 10 ? value : 1;
 }
 
-export async function checkVoiceAvailability(state: VoiceCallState): Promise<{
+export async function checkVoiceAvailability(state: VoiceCallState, reader: Pick<typeof db,"select"> = db): Promise<{
   available: boolean;
   at?: Date;
   durationMinutes?: number;
@@ -80,7 +83,7 @@ export async function checkVoiceAvailability(state: VoiceCallState): Promise<{
 
   let assignedTo = configuredCrewId();
   if (assignedTo) {
-    const [crew] = await db
+    const [crew] = await reader
       .select({ id: employees.id })
       .from(employees)
       .where(and(eq(employees.id, assignedTo), eq(employees.active, true)))
@@ -93,7 +96,7 @@ export async function checkVoiceAvailability(state: VoiceCallState): Promise<{
   // A named crew cannot be double-booked. The broader capacity setting only
   // applies when the office has not pinned voice bookings to one employee.
   const slotCapacity = assignedTo ? 1 : capacity();
-  const clashes = await db
+  const clashes = await reader
     .select({ id: jobs.id })
     .from(jobs)
     .where(
@@ -115,27 +118,25 @@ export async function checkVoiceAvailability(state: VoiceCallState): Promise<{
   };
 }
 
+// Mark the attempt before contacting the provider. An ambiguous outcome is
+// deliberately retained as failed/unverified for office review, never resent automatically.
 async function recordSms(input: {
-  jobId: number;
-  customerId: number;
-  recipient: string;
-  body: string;
-  kind: string;
+  jobId: number; customerId: number; recipient: string; body: string; kind: string;
 }) {
-  const result = await sendSms({ to: input.recipient, body: input.body });
-  await db.insert(notifications).values({
-    jobId: input.jobId,
-    customerId: input.customerId,
-    kind: input.kind,
-    channel: "sms",
-    recipient: normalizePhone(input.recipient) || input.recipient,
-    body: input.body,
-    status: result.ok ? "sent" : "failed",
-    provider: result.provider,
-    providerRef: result.providerRef,
-    error: result.error
+  return dispatchReservedSms({
+    reserve:async()=>{
+      const [attempt]=await db.insert(notifications).values({
+        jobId:input.jobId,customerId:input.customerId,kind:input.kind,channel:"sms",
+        recipient:normalizePhone(input.recipient) || input.recipient,body:input.body,
+        status:"failed",error:"SMS attempt reserved; delivery not verified. Do not automatically resend."
+      }).returning({id:notifications.id});
+      return attempt.id;
+    },
+    send:()=>sendSms({to:input.recipient,body:input.body}),
+    record:async(id,result)=>{
+      await db.update(notifications).set({status:result.ok?"sent":"failed",provider:result.provider,providerRef:result.providerRef,error:result.error}).where(eq(notifications.id,id));
+    }
   });
-  return result;
 }
 
 export async function voiceDepositPaid(jobId: number, requiredCents: number): Promise<boolean> {
@@ -148,39 +149,10 @@ export async function voiceDepositPaid(jobId: number, requiredCents: number): Pr
 
 export async function bookVoiceAppointment(state: VoiceCallState) {
   const quote = quoteForVoiceState(state);
-  if (!quote) return { ok: false as const, reason: "This request needs an office quote" };
-
-  // Twilio can retry a webhook after a slow network response. Return the job
-  // already tied to this CallSid before checking its own occupied time slot.
-  const [existing] = await db
-    .select({ id: leads.id, jobId: leads.jobId })
-    .from(leads)
-    .where(and(eq(leads.source, "phone"), eq(leads.sourceRef, state.callSid)))
-    .limit(1);
-  if (existing?.jobId) {
-    const [existingJob] = await db
-      .select({ customerId: jobs.customerId })
-      .from(jobs)
-      .where(eq(jobs.id, existing.jobId))
-      .limit(1);
-    const paymentLink = existingJob
-      ? await ensureVoicePaymentLink({
-          jobId: existing.jobId,
-          customerId: existingJob.customerId,
-          amountCents: quote.depositCents
-        })
-      : null;
-    return {
-      ok: true as const,
-      jobId: existing.jobId,
-      leadId: existing.id,
-      duplicate: true,
-      quote,
-      at: appointmentTime(state) || new Date(),
-      paymentUrl: paymentLink ? voicePaymentUrl(paymentLink.token) : null
-    };
-  }
-
+  if (!quote || !stateIsBookable(state)) return { ok:false as const, reason:"This request needs an office quote",officeReview:true };
+  const [existing] = await db.select({id:leads.id,jobId:leads.jobId}).from(leads)
+    .where(and(eq(leads.source,"phone"),eq(leads.sourceRef,state.callSid))).limit(1);
+  if(existing) return {ok:false as const,reason:"This call already has a request. The office will verify the appointment and any deposit link.",officeReview:true};
   const serviceAreaError = await checkServiceAddressText(
     [state.address, state.zip].filter(Boolean).join(", "), state.zip || undefined
   );
@@ -191,6 +163,11 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
     return { ok: false as const, reason: availability.reason || "That time is unavailable" };
   }
 
+  // Atomic, durable claim before any customer, lead, job, SMS or payment-link write.
+  // Never release it after a failure: an unknown result needs office reconciliation.
+  const store=getStore({name:"voice-booking-claims",consistency:"strong"});
+  const claimed=await reserveVoiceBooking(state.callSid,async key=>(await store.setJSON(key,{createdAt:new Date().toISOString()},{onlyIfNew:true})).modified);
+  if(!claimed) return {ok:false as const,reason:"This booking is already being handled; the office will verify it.",officeReview:true};
   const intake = await ingestLead({
     source: "phone",
     sourceRef: state.callSid,
@@ -218,62 +195,31 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
     raw: { channel: "voice", callSid: state.callSid, automatedAssistant: true }
   });
 
-  if (intake.lead.jobId) {
-    return {
-      ok: true as const,
-      jobId: intake.lead.jobId,
-      leadId: intake.lead.id,
-      duplicate: true,
-      quote,
-      at: availability.at
-    };
-  }
-  if (!intake.customer) return { ok: false as const, reason: "The caller could not be filed as a customer" };
-
-  const [job] = await db
-    .insert(jobs)
-    .values({
-      customerId: intake.customer.id,
-      assignedTo: availability.assignedTo || null,
-      serviceType: quote.promotion.name,
-      status: "scheduled",
-      priceCents: quote.totalCents,
-      scheduledFor: availability.at,
-      durationMinutes: availability.durationMinutes,
-      source: "phone",
-      bookedBy: null,
-      address: state.address,
-      notes:
-        `AI voice booking from call ${state.callSid}. Appointment held pending a 20% deposit of ${money(
-          quote.depositCents
-        )}.` + (state.petTreatment ? " Pet enzyme and odor treatment requested." : "")
-    })
-    .returning({ id: jobs.id });
-
-  // Establish idempotency immediately after the job exists. If a later audit
-  // or notification insert fails, a Twilio retry will find this job instead of
-  // placing a second appointment on the calendar.
-  await db
-    .update(leads)
-    .set({ jobId: job.id, status: "scheduled", updatedAt: new Date() })
-    .where(eq(leads.id, intake.lead.id));
-  const { alertJobAssignment } = await import("./owner-push.js");
-  await alertJobAssignment(availability.assignedTo, job.id);
-  await db.insert(jobItems).values(quote.items.map((item) => ({ ...item, jobId: job.id })));
-  await db.insert(jobEvents).values({
-    jobId: job.id,
-    kind: "created",
-    message: `Appointment held by DCA automated receptionist from call ${state.callSid}; deposit pending`
+  if(intake.lead.jobId || !intake.customer) return {ok:false as const,reason:"The office must verify this request.",officeReview:true};
+  const customerId=intake.customer.id;
+  // All voice bookings serialize their final slot check and job creation. The
+  // claim also covers the independent lead intake that occurred above.
+  const reserved=await db.transaction(async tx=>{
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('voice-booking-calendar'))`);
+    const fresh=await checkVoiceAvailability(state,tx);
+    if(!fresh.available || !fresh.at || !fresh.durationMinutes) return null;
+    const [job]=await tx.insert(jobs).values({
+      customerId,assignedTo:fresh.assignedTo || null,serviceType:quote.promotion.name,
+      status:"scheduled",priceCents:quote.totalCents,scheduledFor:fresh.at,
+      durationMinutes:fresh.durationMinutes,source:"phone",bookedBy:null,address:state.address,
+      notes:`AI voice booking from call ${state.callSid}. Appointment held pending a 20% deposit of ${money(quote.depositCents)}.`
+    }).returning({id:jobs.id});
+    await tx.update(leads).set({jobId:job.id,status:"scheduled",updatedAt:new Date()}).where(eq(leads.id,intake.lead.id));
+    await tx.insert(jobItems).values(quote.items.map(item=>({...item,jobId:job.id})));
+    await tx.insert(jobEvents).values({jobId:job.id,kind:"created",message:`Appointment held by DCA automated receptionist from call ${state.callSid}; deposit pending`});
+    await tx.insert(leadEvents).values({leadId:intake.lead.id,kind:"converted",message:`DCA automated receptionist held this request as job #${job.id}; 20% deposit pending`});
+    await tx.update(customers).set({lastActivityAt:new Date()}).where(eq(customers.id,customerId));
+    return {job,at:fresh.at,assignedTo:fresh.assignedTo};
   });
-  await db.insert(leadEvents).values({
-    leadId: intake.lead.id,
-    kind: "converted",
-    message: `DCA automated receptionist held this request as job #${job.id}; 20% deposit pending`
-  });
-  await db
-    .update(customers)
-    .set({ lastActivityAt: new Date() })
-    .where(eq(customers.id, intake.customer.id));
+  if(!reserved) return {ok:false as const,reason:"That appointment is no longer available. The office will review your request.",officeReview:true};
+  const {job}=reserved;
+  const {alertJobAssignment}=await import("./owner-push.js");
+  await alertJobAssignment(reserved.assignedTo,job.id).catch(()=>console.warn("Voice booking assignment alert unavailable"));
 
   const when = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
@@ -282,7 +228,7 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
     day: "numeric",
     hour: "numeric",
     minute: "2-digit"
-  }).format(availability.at);
+  }).format(reserved.at);
   const paymentLink = await ensureVoicePaymentLink({
     jobId: job.id,
     customerId: intake.customer.id,
@@ -323,7 +269,7 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
     leadId: intake.lead.id,
     duplicate: false,
     quote,
-    at: availability.at,
+    at: reserved.at,
     customerSms,
     officeSms,
     paymentUrl

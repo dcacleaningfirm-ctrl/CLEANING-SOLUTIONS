@@ -53,6 +53,7 @@ test("the outage fallback recognizes booking dates and appointment windows", () 
     zip: "30314",
     address: "123 Main Street"
   });
+  state = {...state,promotionCode:"DUCT349",fixedScopeConfirmed:true};
   assert.deepEqual(fallbackVoiceTurn(state, "tomorrow", "2026-09-09"), { requestedDate: "2026-09-10" });
   state = applyVoicePatch(state, { requestedDate: "2026-09-10" });
   assert.deepEqual(fallbackVoiceTurn(state, "late afternoon please", "2026-09-09"), {
@@ -205,4 +206,33 @@ test("removing an explicitly coded dryer bundle returns smaller jobs to their no
   const corrected = applyVoicePatch(state, { confirmed: true }, new Date(), "not the dryer vent");
   assert.equal(corrected.promotionCode, "CARPET119");
   assert.equal(corrected.confirmed, false);
+});
+
+test("standalone dryer and duct offers use exact catalog, and confirmed safe scope before booking", () => {
+  for (const [words, code, total, dep] of [
+    ["dryer vent cleaning", "DRYER175", 20000, 4000],
+    ["air ducts with sanitizer", "DUCT349", 34900, 6980],
+    ["air ducts with dryer vent and sanitizer", "DUCTDRY525", 52500, 10500]
+  ] as const) {
+    let s=applyVoicePatch(newVoiceCall("CA-local","+14045550101"),{customerName:"Local Tester"});
+    s=applyVoicePatch(s,fallbackVoiceTurn(s,words,"2026-12-29"),new Date(),words);
+    assert.equal(quoteForVoiceState(s)?.promotion.code,code);
+    assert.equal(quoteForVoiceState(s)?.totalCents,total);
+    assert.equal(quoteForVoiceState(s)?.depositCents,dep);
+    s=applyVoicePatch(s,{zip:"30303",address:"1 Test Street",requestedDate:"2027-01-05",requestedWindow:"morning",confirmed:true});
+    assert.equal(stateIsBookable(s),false);
+    s=applyVoicePatch(s,{},new Date(),"yes");
+    assert.equal(s.fixedScopeConfirmed,true);
+    assert.equal(stateIsBookable(s),false);
+    s=applyVoicePatch(s,{confirmed:true});
+    assert.equal(stateIsBookable(s),true);
+  }
+});
+test("ambiguous and complex requests do not receive automatic quotes",()=>{
+  for(const words of ["HVAC repair","mold treatment in air ducts","two HVAC systems","roof dryer vent","move out cleaning 4 bedrooms"]){
+    const s=applyVoicePatch(newVoiceCall("CA-local",""),{service:words.includes("move")?"move":"duct"},new Date(),words);
+    assert.equal(quoteForVoiceState(s),null,words);
+  }
+  const ambiguous=applyVoicePatch(newVoiceCall("CA-local",""),{service:"duct",promotionCode:"DUCT349"},new Date(),"air duct cleaning");
+  assert.equal(quoteForVoiceState(ambiguous),null);
 });

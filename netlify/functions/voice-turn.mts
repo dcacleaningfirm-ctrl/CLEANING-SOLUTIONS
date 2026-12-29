@@ -6,6 +6,8 @@ import {
   SHACOLE_NUMBER,
   applyVoicePatch,
   fallbackVoiceTurn,
+  fixedScopeAnswer,
+  unsupportedVoiceScope,
   money,
   newVoiceCall,
   nextVoiceQuestion,
@@ -80,7 +82,7 @@ export default async (req: Request, _context: Context) => {
     if (paid) {
       return finishCall(twiml(
           `${say(
-            "Thank you! Your deposit has been received. The DCA office will contact you to confirm your exact appointment time. You will also receive a text receipt. Have a wonderful day!"
+            "Thank you! Your deposit has been received. The DCA office will contact you to confirm your exact appointment time. Have a wonderful day!"
           )}<Hangup/>`
         )
       );
@@ -128,10 +130,15 @@ export default async (req: Request, _context: Context) => {
     );
   }
 
-  const currentQuestion = nextVoiceQuestion(state) || "Please confirm the booking details.";
+  const scopeQuestion = nextVoiceQuestion(state);
+  if (unsupportedVoiceScope(utterance) || (scopeQuestion?.startsWith("Is this one") && /^(?:no|nope|not sure|unsure|unknown)\b/i.test(utterance))) {
+    return finishCall(twiml(transfer(SHACOLE_NUMBER, "This request needs an office quote. I will connect you with live support.")));
+  }
+  const currentQuestion = scopeQuestion || "Please confirm the booking details.";
   let patch;
   try {
-    patch = await extractVoiceTurn({
+    if(fixedScopeAnswer(state,utterance)) patch = {};
+    else patch = await extractVoiceTurn({
       state,
       utterance,
       currentQuestion,
@@ -140,7 +147,7 @@ export default async (req: Request, _context: Context) => {
   } catch (error) {
     console.error("voice-turn AI extraction failed", error);
     patch = fallbackVoiceTurn(state, utterance, atlantaToday());
-    if (Object.keys(patch).length === 0) {
+    if (Object.keys(patch).length === 0 && !fixedScopeAnswer(state,utterance) && !(state.service==="duct" && !state.promotionCode)) {
       await store.setJSON(callSid, state);
       return twiml(
         `${gather(`I am sorry, I did not understand that answer. ${currentQuestion}`)}<Redirect method="POST">/api/voice/turn</Redirect>`
@@ -181,11 +188,11 @@ export default async (req: Request, _context: Context) => {
     try {
       const booked = await bookVoiceAppointment(state);
       if (booked.ok) {
-        if ("customerSms" in booked && booked.customerSms && !booked.customerSms.ok) {
+        if (!booked.customerSms?.ok || !booked.officeSms?.ok) {
           return finishCall(twiml(
               transfer(
                 SHACOLE_NUMBER,
-                "I saved your request, but I could not deliver the secure deposit link. I will connect you with the DCA office for live support."
+                "I saved your request, but messaging could not be fully verified. I will connect you with the DCA office for live support."
               )
             )
           );
@@ -199,12 +206,13 @@ export default async (req: Request, _context: Context) => {
           `Thank you. I placed request number ${booked.jobId} on hold. ` +
           `The planning total is ${money(booked.quote.totalCents)}, and the required 20 percent deposit is ${money(
             booked.quote.depositCents
-          )}. I just sent a secure payment link to the phone you are calling from. ` +
+          )}. A secure payment link was submitted by text to the phone you are calling from. ` +
           `Open the text and pay the deposit now. When you finish, press 1. Press 2 for the DCA office. ` +
           `After payment, the office will contact you to confirm the appointment time.`;
         return twiml(`${gatherPayment(spoken)}<Redirect method="POST">/api/voice/turn</Redirect>`);
       }
 
+      if("officeReview" in booked && booked.officeReview) return finishCall(twiml(transfer(SHACOLE_NUMBER,booked.reason)));
       state.requestedDate = null;
       state.requestedWindow = null;
       state.confirmed = false;
