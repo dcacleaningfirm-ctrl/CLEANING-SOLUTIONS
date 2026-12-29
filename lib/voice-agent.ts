@@ -1,3 +1,4 @@
+import {locationNumberQuestion,spokenDigits,spokenStreet} from "./voice-location-numbers.ts";
 import { preferredVoiceTime, legacyWindowMinute, minuteLabel, windowForMinute } from "./voice-schedule.ts";
 import { PROMOTIONS, promotionByCode, type Promotion } from "./promotions.ts";
 
@@ -47,8 +48,10 @@ export interface VoiceCallState {
   reportedSource?: string;
   petTreatment: boolean | null;
   zip: string | null;
+  zipConfirmed?: boolean;
   address: string | null;
   streetAddressCaptured?: boolean;
+  streetNumberConfirmed?: boolean;
   requestedDate: string | null;
   requestedWindow: ArrivalWindow | null;
   preferredTimeText?: string;
@@ -415,9 +418,9 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   if(state.masterSizePending && masterAreaAnswer(state,utterance)===areas){next.masterSizePending=false;next.confirmed=false;}
   if (typeof patch.petTreatment === "boolean") next.petTreatment = patch.petTreatment;
   const zip = clean(patch.zip, 10).match(/\d{5}/)?.[0];
-  if (zip) next.zip = zip;
+  if (zip) {if(zip!==state.zip)next.zipConfirmed=false;next.zip=zip;}
   const address = clean(patch.address, 240);
-  if (address) {if(address!==state.address) next.streetAddressCaptured=false;next.address = address;}
+  if (address) {if(address!==state.address){next.streetAddressCaptured=false;next.streetNumberConfirmed=false;}next.address = address;}
   const date = validDate(patch.requestedDate);
   if (date) next.requestedDate = date;
   if (["morning", "afternoon", "late_afternoon"].includes(String(patch.requestedWindow))) {
@@ -567,6 +570,7 @@ export function nextVoiceQuestion(state: VoiceCallState): string | null {
     return (state.preferredTimeText?"I noted your preferred time of "+state.preferredTimeText+". ":"")+"What time would you prefer? Please say a specific time during our 9 AM to 6 PM service day. I will check whether enough time is available for your services.";
   }
   if (!state.zip) return "What is the five-digit ZIP code for the service address?";
+  const locationCheck=locationNumberQuestion(state);if(locationCheck)return locationCheck;
   if (!state.address) return "What is the street address where the cleaning will be performed?";
   if (!state.confirmed) return confirmationQuestion(state);
   return null;
@@ -580,7 +584,7 @@ export function confirmationQuestion(state: VoiceCallState): string {
  const scope=quote.promotion.summary;
  const lineItems=quote.items.map(item=>item.label+", "+money(item.amountCents)).join("; ");
  const disclosure=needsStainNotice(state.cartServices||[state.service!])?" "+STAIN_NOTICE:"";
- return `I have ${quote.promotion.name}. ${scope} ${state.carpetAreas?"Carpet areas requested: "+state.carpetAreas+". ":""}Itemized order: ${lineItems}. Your service address is ${state.address}, ${state.city||""}, ZIP ${state.zip}, for ${state.requestedDate} at ${appointmentTimeLabel(state)} in the ${windowLabel(state.requestedWindow)} window. The planning total is ${money(quote.totalCents)} including the environmental fee. A 20 percent deposit of ${money(quote.depositCents)} is required before the appointment is confirmed.${disclosure} Please explicitly confirm this entire order and appointment. Is all of that correct?`;
+ return `I have ${quote.promotion.name}. ${scope} ${state.carpetAreas?"Carpet areas requested: "+state.carpetAreas+". ":""}Itemized order: ${lineItems}. Your service address is ${spokenStreet(state.address||"")}, ${state.city||""}, ZIP ${spokenDigits(state.zip||"")}, for ${state.requestedDate} at ${appointmentTimeLabel(state)} in the ${windowLabel(state.requestedWindow)} window. The planning total is ${money(quote.totalCents)} including the environmental fee. A 20 percent deposit of ${money(quote.depositCents)} is required before the appointment is confirmed.${disclosure} Please explicitly confirm this entire order and appointment. Is all of that correct?`;
 }
 
 export function windowLabel(value: ArrivalWindow | null): string {
@@ -634,8 +638,8 @@ export function stateIsBookable(state: VoiceCallState): boolean {
     state.customerName &&
       state.service &&
       state.promotionCode &&
-      state.zip &&
-      state.address &&
+      state.zip && state.zipConfirmed===true &&
+      state.address && state.streetNumberConfirmed===true &&
       state.requestedDate &&
       state.requestedWindow &&
       state.confirmed &&

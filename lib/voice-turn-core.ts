@@ -1,3 +1,4 @@
+import {locationNumberQuestion,pendingLocationNumber,locationCorrectionText,standaloneStreetNumber,streetNumber} from "./voice-location-numbers.ts";
 import {
   JAMES_COMMERCIAL_NUMBER,
   SHACOLE_NUMBER,
@@ -180,12 +181,72 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
       );
     }
     await store.setJSON(callSid, state);
-    const retry=state.pendingDryerClarification?"I did not hear that. Did you mean dryer vent cleaning"+(cartItems(state).some(item=>item!=="dryer")?" as an add-on":"")+"? Please say yes or no.":"I did not hear that. Please say it again.";
+    const retry=locationNumberQuestion(state)?("I did not hear that. "+locationNumberQuestion(state)):state.pendingDryerClarification?"I did not hear that. Did you mean dryer vent cleaning"+(cartItems(state).some(item=>item!=="dryer")?" as an add-on":"")+"? Please say yes or no.":"I did not hear that. Please say it again.";
     return twiml(`${gather(retry)}<Redirect method="POST">/api/voice/turn</Redirect>`);
   }
 
   // Capture explicit contact/location data before answering a compound FAQ.
   // Never infer a city from ZIP, and never interpret a state-only response as a city.
+  const replyAfterLocation=async(ack:string,answer:string|null=null)=>{
+    let follow=locationNumberQuestion(state!)||(state!.contactReviewPending?contactReviewQuestion(state!):nextVoiceQuestion(state!));
+    if(!state!.contactReviewPending&&follow?.startsWith("I have ")&&contactReviewQuestion(state!)){
+      state={...state!,contactReviewPending:true};follow=contactReviewQuestion(state);
+    }
+    if(!follow&&state!.contactReviewPending){
+      state={...state!,contactReviewPending:false};
+      if(state!.quoteOnly||state!.cartUncertain)return finishCall(twiml(transfer(SHACOLE_NUMBER,ack+" The office will confirm your itemized quote and availability.")));
+      follow=nextVoiceQuestion(state!);
+    }
+    await store.setJSON(callSid,state!);capture();
+    if(follow?.startsWith("I have ")&&!state!.contactReviewPending)return scheduleReply(follow);
+    return twiml(`${gather([ack,answer,follow||"Please tell me any additional service details."].filter(Boolean).join(" "))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  };
+  const pendingNumber=pendingLocationNumber(state);
+  if(pendingNumber&&!state.cartReviewPending&&!state.carpetAdvice&&!state.pendingDryerClarification&&!likelyHumanRequest(utterance)&&!likelyCommercialRequest(utterance)){
+    const question=locationNumberQuestion(state);
+    const correct=finalVoiceConfirmation(utterance);
+    if(correct&&(pendingNumber==="zip"||streetNumber(state.address||""))){
+      state={...state,...(pendingNumber==="zip"?{zipConfirmed:true}:{streetNumberConfirmed:true}),confirmed:false,emptyTurns:0,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      return replyAfterLocation("Thank you. "+(pendingNumber==="zip"?"ZIP confirmed.":"Street number confirmed."));
+    }
+    const isNegative=/^(?:no|incorrect|that's wrong|that is wrong|wrong)(?:[.! ]*$|[,.! ]+)/i.test(utterance);
+    const correction=locationCorrectionText(utterance);
+    // A corrected value is a new unconfirmed candidate.
+    if(pendingNumber==="zip"){
+      const replacement=captureSpokenLocation({...state,zip:null,city:undefined},correction);
+      if(replacement?.state.zip){
+        state={...replacement.state,zipConfirmed:false,city:replacement.state.zip===state.zip?state.city:replacement.state.city};
+        return replyAfterLocation("Thank you. Let me read that ZIP back.");
+      }
+      const other=captureSpokenLocation(state,utterance);
+      if(other?.state.address&&!state.address){state=other.state;return replyAfterLocation(other.ack);}
+    }else{
+      const number=standaloneStreetNumber(correction);
+      const old=streetNumber(state.address||"");
+      if(number&&old){
+        state={...state,address:number+state.address!.slice(old.length),streetNumberConfirmed:false,streetAddressCaptured:true,confirmed:false,scheduleCheckedKey:undefined,emptyTurns:0,turn:state.turn+1,updatedAt:new Date().toISOString()};
+        return replyAfterLocation("Thank you. Let me read the corrected street number back.");
+      }
+      const replacement=captureSpokenLocation({...state,address:null},correction);
+      if(replacement?.state.address){state={...replacement.state,streetNumberConfirmed:false};return replyAfterLocation("Thank you. Let me read the corrected street address back.");}
+    }
+    if(isNegative){
+      state={...state,...(pendingNumber==="zip"?{zip:null,zipConfirmed:false,city:undefined}:{address:null,streetNumberConfirmed:false,streetAddressCaptured:false}),confirmed:false,scheduleCheckedKey:undefined,emptyTurns:0,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      await store.setJSON(callSid,state);capture();
+      const prompt=pendingNumber==="zip"?"Please say the five ZIP digits one at a time.":"Please say the complete street address, with the street number one digit at a time.";
+      return twiml(`${gather(prompt)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    const faq=voiceFaqAnswer(state,utterance);
+    if(faq){
+      state={...state,faqTurns:(state.faqTurns||0)+1,updatedAt:new Date().toISOString(),confirmed:false};
+      if(state.faqTurns!>6)return finishCall(twiml(transfer(SHACOLE_NUMBER,"The office can confirm the address and answer your questions.")));
+      return replyAfterLocation("",faq);
+    }
+    state.emptyTurns+=1;state.updatedAt=new Date().toISOString();
+    if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I could not confirm the location number. The office can review the address before booking.")));
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather("I did not get a clear confirmation. "+question)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
   let locationAck="";
   const expectedLocation=state.contactReviewPending?contactReviewQuestion(state):nextVoiceQuestion(state);
   const collectingLocation=!state.cartReviewPending&&!state.pendingDryerClarification&&!state.carpetAdvice&&
@@ -204,19 +265,7 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
         // Persist the location even when the advice temporarily interrupts the step.
         await store.setJSON(callSid,state);capture();
       }else{
-        const answer=voiceFaqAnswer(state,utterance);
-        let follow=state.contactReviewPending?contactReviewQuestion(state):nextVoiceQuestion(state);
-        if(!state.contactReviewPending&&follow?.startsWith("I have ")&&contactReviewQuestion(state)){
-          state={...state,contactReviewPending:true};follow=contactReviewQuestion(state);
-        }
-        if(!follow&&state.contactReviewPending){
-          state={...state,contactReviewPending:false};
-          if(state.quoteOnly||state.cartUncertain)return finishCall(twiml(transfer(SHACOLE_NUMBER,locationAck+" The office will confirm your itemized quote and availability.")));
-          follow=nextVoiceQuestion(state);
-        }
-        await store.setJSON(callSid,state);capture();
-        if(follow?.startsWith("I have ")&&!state.contactReviewPending)return scheduleReply(follow);
-        return twiml(`${gather([locationAck,answer,follow||"Please tell me any additional service details."].filter(Boolean).join(" "))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+        return replyAfterLocation(locationAck,voiceFaqAnswer(state,utterance));
       }
     }
   }
@@ -522,7 +571,8 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
     else if(expectedDuctChoice)patch={};
     else if(currentQuestion.startsWith("Is this one")&&fixedScopeAnswer(state,utterance)) patch = {};
     else if(currentQuestion.startsWith("I have ")&&finalVoiceConfirmation(utterance)) patch={confirmed:true};
-    else if(currentQuestion.startsWith("Do you need pet")||currentQuestion.startsWith("How many carpeted")||currentQuestion.startsWith("What is the five-digit")||currentQuestion.startsWith("What is the street address")){
+    else if(currentQuestion.startsWith("What is the five-digit")||currentQuestion.startsWith("What is the street address"))patch={};
+    else if(currentQuestion.startsWith("Do you need pet")||currentQuestion.startsWith("How many carpeted")){
       patch=fallbackVoiceTurn(state,utterance,atlantaToday());
     }
     else if(currentQuestion.startsWith("What specific date")){

@@ -1,3 +1,4 @@
+import {locationNumberQuestion,normalizeLocationNumberPrefix,spokenDigits} from "./voice-location-numbers.ts";
 import {preferredVoiceTime} from "./voice-schedule.ts";
 import {normalizeVoiceSpeech,hvacQuoteRequest,explicitVoiceService,explicitCarpetAreaCount,unsupportedVoiceScope,quoteForVoiceState,money, needsStainNotice, STAIN_NOTICE, type VoiceCallState,type VoiceService} from "./voice-agent.ts";
 const labels:Record<VoiceService,string>={carpet:"carpet cleaning",duct:"air duct cleaning",dryer:"dryer vent cleaning",upholstery:"upholstery cleaning",move:"move-in/move-out cleaning",hvac:"HVAC service",rug:"area rug cleaning",mattress:"mattress cleaning",tile:"tile and grout cleaning",hard_floor:"hard floor cleaning",luxury_furniture:"specialty furniture cleaning",pet_odor:"pet odor treatment",mold:"mold treatment",water_extraction:"water extraction",restoration:"restoration",commercial:"commercial cleaning",combo:"carpet and air ducts",treatment:"specialty treatment"};
@@ -102,7 +103,8 @@ export function callbackLastFour(caller:string):string|null{
 }
 export function contactReviewQuestion(state:VoiceCallState):string|null{
  if(!state.zip)return "What is the five-digit ZIP code for the service address?";
- if(!state.city)return "What city is the service address in? I have ZIP "+(state.zip||"unconfirmed")+".";
+ const check=locationNumberQuestion(state);if(check)return check;
+ if(!state.city)return "What city is the service address in? I have ZIP "+spokenDigits(state.zip||"")+".";
  if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.address)return "What street address is the service appointment at?";
  if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.requestedWindow&&!state.preferredTimeText)return "What specific time would you prefer? The office must verify the route.";
  if(!state.callbackConfirmed && !state.callbackDifferent){
@@ -120,8 +122,8 @@ export function stateOnlyLocation(text:string):boolean{
 export function captureSpokenLocation(state:VoiceCallState,utterance:string):{state:VoiceCallState;ack:string}|null{
  const text=utterance.trim();
  const questionStart=text.search(/(?:[,.;]\s*|\s+)(?:how much|how (?:do|does|would)|what(?:'s| is| are| does)|can you|do you)\b/i);
- const prefix=(questionStart>=0?text.slice(0,questionStart):text).trim().replace(/[.!]$/,"");
- const street=prefix.match(/^(?:(?:my |the )?address (?:is )?|it's |it is )?(\d{1,6}\s+[a-z0-9][a-z0-9 .'-]{1,100}\s+(?:street|st|road|rd|drive|dr|avenue|ave|lane|ln|court|ct|way|boulevard|blvd|circle|cir|place|pl|parkway|pkwy|terrace|ter|trail|trl)(?:\s+(?:north|south|east|west|n\.?e\.?|n\.?w\.?|s\.?e\.?|s\.?w\.?))?(?:\s+(?:apt|apartment|unit|suite|#)\s*[a-z0-9-]+)?)(?:[,. ]+)?$/i);
+ const prefix=normalizeLocationNumberPrefix((questionStart>=0?text.slice(0,questionStart):text).trim().replace(/[.!]$/,""));
+ const street=prefix.match(/^(?:(?:my |the )?address (?:is )?|it's |it is )?(\d{1,6}(?:-?[A-Za-z])?\s+[a-z0-9][a-z0-9 .'-]{1,100}\s+(?:street|st|road|rd|drive|dr|avenue|ave|lane|ln|court|ct|way|boulevard|blvd|circle|cir|place|pl|parkway|pkwy|terrace|ter|trail|trl)(?:\s+(?:north|south|east|west|n\.?e\.?|n\.?w\.?|s\.?e\.?|s\.?w\.?))?(?:\s+(?:apt|apartment|unit|suite|#)\s*[a-z0-9-]+)?)(?:[,. ]+)?$/i);
  let zip:string|undefined,address:string|undefined,city:string|undefined;
  if(!state.address&&street)address=street[1].trim().slice(0,160);
  // A five-digit house number is not necessarily a ZIP; accept a standalone
@@ -138,11 +140,12 @@ export function captureSpokenLocation(state:VoiceCallState,utterance:string):{st
   if(cityZip&&state.zip&&cityZip[2]!==state.zip)return null;
  }
  if(!zip&&!address&&!city)return null;
- const ack=[zip?"I have ZIP "+zip+".":null,address?"I have noted your street address.":null,city?"I have noted "+city+" as your service city.":null].filter(Boolean).join(" ");
- return {state:{...state,...(zip?{zip}:{}),...(address?{address,streetAddressCaptured:true}:{}),...(city?{city}:{}),turn:state.turn+1,updatedAt:new Date().toISOString(),emptyTurns:0,confirmed:false,scheduleCheckedKey:undefined},ack};
+ const ack=[zip?"I noted the ZIP code.":null,address?"I have noted your street address.":null,city?"I have noted "+city+" as your service city.":null].filter(Boolean).join(" ");
+ return {state:{...state,...(zip?{zip,zipConfirmed:false}:{}),...(address?{address,streetAddressCaptured:true,streetNumberConfirmed:false}:{}),...(city?{city}:{}),turn:state.turn+1,updatedAt:new Date().toISOString(),emptyTurns:0,confirmed:false,scheduleCheckedKey:undefined},ack};
 }
 export function applyContactReview(state:VoiceCallState,utterance:string):VoiceCallState|null{
  const text=utterance.trim();let next={...state,turn:state.turn+1,updatedAt:new Date().toISOString(),emptyTurns:0,confirmed:false};
+ if(locationNumberQuestion(state))return null;
  if(!state.zip||!state.city||((state.sameDayRequested||state.existingAppointmentRequested)&&!state.address)){
    const location=captureSpokenLocation({...state,contactReviewPending:true},text);
    if(location)return {...location.state,contactReviewPending:state.contactReviewPending};

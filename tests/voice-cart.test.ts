@@ -34,13 +34,13 @@ test("mixed and ambiguous changes preserve full service list and block speculati
  assert.equal(editVoiceCart(seeded(),"no pet treatment"),null);
 });
 test("contact review captures city/callback/source without inferring attribution; alternate number blocks payment",()=>{
- let s={...seeded(),zip:"30303"};
+ let s={...seeded(),zip:"30303",zipConfirmed:true};
  assert.match(contactReviewQuestion(s)||"",/city/);
  s=applyContactReview(s,"Atlanta")!;assert.equal(s.city,"Atlanta");assert.match(contactReviewQuestion(s)||"",/0 1 0 1/);
  s=applyContactReview(s,"yes")!;assert.equal(s.callbackConfirmed,true);
  s=applyContactReview(s,"Google Maps")!;assert.equal(s.reportedSource,"Google Maps");assert.equal(contactReviewQuestion(s),null);
  assert.match(activitySource,/details.reportedSource=state.reportedSource/);assert.equal(callbackLastFour("anonymous"),null);
- let alt=applyContactReview({...seeded(),zip:"30303",city:"Atlanta"},"no")!;
+ let alt=applyContactReview({...seeded(),zip:"30303",zipConfirmed:true,city:"Atlanta"},"no")!;
  alt=applyContactReview(alt,"4045550102")!;assert.equal(alt.callbackPhone,"+14045550102");assert.equal(alt.quoteOnly,true);assert.equal(quoteForVoiceState(alt),null);
  const skip=applyContactReview({...s,sourceAsked:false,reportedSource:undefined},"skip")!;assert.equal(skip.reportedSource,undefined);
 });

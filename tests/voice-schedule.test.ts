@@ -63,9 +63,10 @@ test("same-day local timezone and alternative date filters fail closed",()=>{
  assert.doesNotMatch(impl,/computeRoute\(/);
 });
 test("same-day office review captures street and exact preferred time before callback",()=>{
- let s={...newVoiceCall("CA-local","+14045550101"),sameDayRequested:true,requestedDate:"2027-01-05",zip:"30303",city:"Atlanta"};
+ let s={...newVoiceCall("CA-local","+14045550101"),sameDayRequested:true,requestedDate:"2027-01-05",zip:"30303",zipConfirmed:true,city:"Atlanta"};
  assert.match(contactReviewQuestion(s)||"",/street address/);
  s=applyContactReview(s,"1 Fictional Street")!;
+ assert.match(contactReviewQuestion(s)||"",/street number one/);s={...s,streetNumberConfirmed:true};
  assert.match(contactReviewQuestion(s)||"",/specific time/);
  s=applyContactReview(s,"10 AM")!;assert.equal(s.preferredTimeText,"10:00 AM");assert.equal(s.requestedWindow,"morning");
  assert.match(contactReviewQuestion(s)||"",/callback/);

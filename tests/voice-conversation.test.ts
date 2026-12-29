@@ -47,8 +47,8 @@ test("full actual handler advances one bundled booking through contact, exact ti
  reply=await sim.say("Yes");assert.match(reply,/specific date/);
  reply=await sim.say("tomorrow");assert.match(reply,/What time/);
  reply=await sim.say("10:15 AM");assert.match(reply,/ZIP code/);
- reply=await sim.say("30303");assert.match(reply,/street address/);
- reply=await sim.say("1 Fictional Street");assert.match(reply,/city/);
+ reply=await sim.say("30303");assert.match(reply,/three, zero, three, zero, three/);reply=await sim.say("yes");assert.match(reply,/street address/);
+ reply=await sim.say("1 Fictional Street");assert.match(reply,/street number one/);reply=await sim.say("yes");assert.match(reply,/city/);
  reply=await sim.say("Atlanta");assert.match(reply,/callback number/);
  reply=await sim.say("yes");assert.match(reply,/how did you hear/);
  reply=await sim.say("Google Maps");assert.match(reply,/\$229\.00/);assert.match(reply,/\$45\.80/);assert.match(reply,/10:15 AM/);assert.match(reply,/All stains and dye to fabrics are not guaranteed to be removed from all materials/);
@@ -161,8 +161,8 @@ test("carpet advice asks condition before any service selection and books the el
  reply=await sim.say("yes");assert.match(reply,/specific date/);
  reply=await sim.say("tomorrow");assert.match(reply,/What time/);
  reply=await sim.say("10:15 AM");assert.match(reply,/ZIP/);
- reply=await sim.say("30303");assert.match(reply,/street address/);
- reply=await sim.say("1 Fictional Street");assert.match(reply,/city/);
+ reply=await sim.say("30303");assert.match(reply,/three, zero, three, zero, three/);reply=await sim.say("yes");assert.match(reply,/street address/);
+ reply=await sim.say("1 Fictional Street");assert.match(reply,/street number one/);reply=await sim.say("yes");assert.match(reply,/city/);
  reply=await sim.say("Atlanta");assert.match(reply,/callback/);
  reply=await sim.say("yes");assert.match(reply,/how did you hear/);
  reply=await sim.say("skip");assert.match(reply,/\$259\.00/);assert.match(reply,/\$51\.80/);
@@ -226,9 +226,9 @@ test("legitimate pet treatment mixed quote retains compound ZIP plus FAQ, out-of
  assert.deepEqual(cartItems(sim.state!),["carpet","dryer","pet_odor"]);
  reply=await sim.say("done");assert.match(reply,/five-digit ZIP/);
  reply=await sim.say("30297, how much is the uh, pet treatment?",".935");
- assert.equal(sim.state?.zip,"30297");assert.match(reply,/\$65/);assert.match(reply,/\$80/);assert.match(reply,/\$120/);assert.match(reply,/What city is the service address in/);
+ assert.equal(sim.state?.zip,"30297");assert.match(reply,/\$65/);assert.match(reply,/\$80/);assert.match(reply,/\$120/);assert.match(reply,/three, zero, two, nine, seven/);reply=await sim.say("yes");assert.match(reply,/What city is the service address in/);
  assert.doesNotMatch(reply,/What is the five-digit ZIP/);
- reply=await sim.say("123 Example Drive");assert.match(reply,/noted your street address/);assert.match(reply,/What city/);
+ reply=await sim.say("123 Example Drive");assert.match(reply,/one, two, three/);reply=await sim.say("yes");assert.match(reply,/What city/);
  assert.equal(sim.state?.address,"123 Example Drive");assert.equal(sim.state?.streetAddressCaptured,true);assert.equal(sim.state?.city,undefined);
  reply=await sim.say("GA");assert.match(reply,/Georgia is the state/);assert.match(reply,/What city/);assert.doesNotMatch(reply,/<Dial/);
  assert.equal(sim.state?.city,undefined);assert.equal(sim.state?.address,"123 Example Drive");
@@ -244,18 +244,39 @@ test("compound ZIP plus FAQ in an ordinary booking advances to street then city 
  await sim.say("done");await sim.say("tomorrow");
  await sim.say("10:15 AM");
  let reply=await sim.say("30297, how much is pet treatment?");
- assert.equal(sim.state?.zip,"30297");assert.match(reply,/\$65/);assert.match(reply,/street address/);
+ assert.equal(sim.state?.zip,"30297");assert.match(reply,/\$65/);assert.match(reply,/three, zero, two, nine, seven/);reply=await sim.say("yes");assert.match(reply,/street address/);
  assert.equal(sim.state?.petTreatment,false);
- reply=await sim.say("123 Example Drive");assert.match(reply,/What city/);
+ reply=await sim.say("123 Example Drive");assert.match(reply,/one, two, three/);reply=await sim.say("yes");assert.match(reply,/What city/);
  reply=await sim.say("Forest Park GA 30297");assert.match(reply,/callback number/);assert.equal(sim.state?.city,"Forest Park");
  await sim.say("yes");reply=await sim.say("skip");assert.match(reply,/\$184\.00/);assert.equal(sim.calendarCount,1);assert.equal(sim.bookingCount,0);
  reply=await sim.say("yes");assert.equal(sim.bookingCount,1);assert.match(reply,/Mock booking intercepted/);
 });
 test("repeated state-only reply is bounded; city and ZIP mismatch never overwrites known location",async()=>{
  const sim=simulation();
- await sim.say("five rooms carpet cleaning plus dryer vent cleaning");await sim.say("done");await sim.say("James Test");await sim.say("yes");await sim.say("done");await sim.say("30297");
+ await sim.say("five rooms carpet cleaning plus dryer vent cleaning");await sim.say("done");await sim.say("James Test");await sim.say("yes");await sim.say("done");await sim.say("30297");await sim.say("yes");
  let reply=await sim.say("Forest Park GA 30303");assert.equal(sim.state?.zip,"30297");assert.equal(sim.state?.city,undefined);assert.doesNotMatch(reply,/<Dial/);
  reply=await sim.say("Forest Park GA 30297");assert.equal(sim.state?.city,"Forest Park");assert.match(reply,/callback number/);
- const other=simulation();await other.say("five rooms carpet cleaning plus dryer vent cleaning");await other.say("done");await other.say("James Test");await other.say("yes");await other.say("done");await other.say("30297");
+ const other=simulation();await other.say("five rooms carpet cleaning plus dryer vent cleaning");await other.say("done");await other.say("James Test");await other.say("yes");await other.say("done");await other.say("30297");await other.say("yes");
  reply=await other.say("GA");assert.doesNotMatch(reply,/<Dial/);assert.match(reply,/Georgia is the state/);reply=await other.say("Georgia");assert.match(reply,/<Dial/);assert.equal(other.bookingCount,0);
+});
+
+test("digit-by-digit ZIP and alphanumeric street corrections require separate confirmation before booking",async()=>{
+ const sim=simulation();await sim.say("five rooms carpet cleaning");await sim.say("James Test");await sim.say("no");await sim.say("done");await sim.say("tomorrow");await sim.say("10:15 AM");
+ let reply=await sim.say("three zero two nine seven");
+ assert.match(reply,/three, zero, two, nine, seven/);assert.equal(sim.state?.zip,"30297");assert.equal(sim.state?.zipConfirmed,false);
+ reply=await sim.say("No, three zero two nine eight");assert.equal(sim.state?.zip,"30298");assert.equal(sim.state?.zipConfirmed,false);assert.match(reply,/three, zero, two, nine, eight/);
+ reply=await sim.say("yes");assert.equal(sim.state?.zipConfirmed,true);assert.match(reply,/street address/);
+ reply=await sim.say("one two three letter A Example Drive");assert.equal(sim.state?.address,"123A Example Drive");assert.equal(sim.state?.streetNumberConfirmed,false);assert.match(reply,/one, two, three, A/);
+ reply=await sim.say("No, one two four letter A");assert.equal(sim.state?.address,"124A Example Drive");assert.equal(sim.state?.streetNumberConfirmed,false);assert.match(reply,/one, two, four, A/);
+ reply=await sim.say("yes");assert.equal(sim.state?.streetNumberConfirmed,true);assert.match(reply,/What city/);
+ await sim.say("Forest Park");await sim.say("yes");reply=await sim.say("skip");
+ assert.match(reply,/one, two, four, A Example Drive/);assert.match(reply,/ZIP three, zero, two, nine, eight/);assert.equal(sim.bookingCount,0);
+ reply=await sim.say("yes");assert.equal(sim.bookingCount,1);
+});
+test("rejecting ZIP without replacement asks for digits again; ambiguous confirmation does not invent a corrected number",async()=>{
+ const sim=simulation();await sim.say("five rooms carpet cleaning");await sim.say("James Test");await sim.say("no");await sim.say("done");await sim.say("tomorrow");await sim.say("10:15 AM");
+ let reply=await sim.say("3 0 2 9 7");assert.equal(sim.state?.zip,"30297");assert.match(reply,/three, zero, two, nine, seven/);
+ reply=await sim.say("no");assert.equal(sim.state?.zip,null);assert.match(reply,/five ZIP digits one at a time/);
+ reply=await sim.say("three zero two nine eight");assert.equal(sim.state?.zip,"30298");assert.match(reply,/three, zero, two, nine, eight/);
+ reply=await sim.say("maybe");assert.equal(sim.state?.zipConfirmed,false);assert.match(reply,/clear confirmation/);assert.equal(sim.bookingCount,0);
 });
