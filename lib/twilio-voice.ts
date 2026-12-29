@@ -23,7 +23,7 @@ export function say(message: string): string {
 }
 
 export function gather(question: string, action = "/api/voice/turn"): string {
-  const hints = /which service do you need/i.test(question) ? ' numDigits="1" hints="dryer vent cleaning,drier vent cleaning,air duct cleaning,carpet cleaning,upholstery cleaning,HVAC tune-up,HVAC maintenance,HVAC repair,move out cleaning"' : "";
+  const hints = /which service do you need|anything else|add or remove|air ducts with|tell me what you need|your only service|what other cleaning service/i.test(question) ? ' numDigits="1" hints="dryer vent cleaning,drier vent cleaning,dryer vent,dryer lint,standalone,add-on,air duct cleaning,carpet cleaning,upholstery cleaning,HVAC tune-up,HVAC maintenance,HVAC repair,move out cleaning"' : "";
   return `<Gather input="speech dtmf" language="${DCA_ASR_LANGUAGE}" action="${escapeXml(action)}" method="POST" timeout="7" speechTimeout="2" actionOnEmptyResult="true"${hints}>${say(
     question
   )}</Gather>`;

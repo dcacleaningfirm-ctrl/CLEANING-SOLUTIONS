@@ -7,7 +7,7 @@
  *
  * Bump VERSION to push a new shell to every installed phone.
  */
-var VERSION = "dca-manager-v41-voice-cart";
+var VERSION = "dca-manager-v42-voice-schedule";
 var SHELL = [
   "/manager/",
   "/manager/manager.css",

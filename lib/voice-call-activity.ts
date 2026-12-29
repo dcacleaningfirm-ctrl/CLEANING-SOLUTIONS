@@ -40,6 +40,9 @@ export function activityDetails(state:VoiceCallState):Record<string,unknown> {
   if(state.zip && /^\d{5}$/.test(state.zip))details.zip=state.zip;
   if(state.requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(state.requestedDate))details.requestedDate=state.requestedDate;
   if(state.requestedWindow)details.requestedWindow=state.requestedWindow;
+  if(state.preferredTimeText)details.preferredTime=state.preferredTimeText;
+  if(state.sameDayRequested)details.sameDayRequested=true;
+  if(state.existingAppointmentRequested)details.existingAppointmentRequested=true;
   if(state.carpetAreas && state.carpetAreas<=40)details.carpetAreas=state.carpetAreas;
   return details;
 }

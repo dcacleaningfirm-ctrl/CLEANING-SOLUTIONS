@@ -1359,6 +1359,9 @@
           if(details.callbackPhone)pieces.push("Alternate callback (unverified): "+details.callbackPhone);
           if(details.reportedSource)pieces.push("Caller-reported source: "+details.reportedSource);
           if(details.requestedDate)pieces.push("Preferred date: "+details.requestedDate);
+          if(details.preferredTime)pieces.push("Preferred time (caller reported): "+details.preferredTime);
+          if(details.sameDayRequested)pieces.push("Same-day availability check needed");
+          if(details.existingAppointmentRequested)pieces.push("Existing appointment / add-on needs verification");
           var missed=["no-answer","busy","failed","canceled"].indexOf(row.carrierStatus)>=0 ||
             ["no-answer","busy","failed","canceled"].indexOf(row.dialStatus)>=0;
           var next=row.reviewStatus==="unreviewed"&&missed?" · Review for callback":"";

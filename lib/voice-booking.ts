@@ -1,5 +1,6 @@
+import { isSameDayAppointment, calendarBounds, candidateDays, candidateMinutes, windowForMinute, legacyWindowMinute, fitsOperatingHours, minuteLabel, calendarClashes, type CalendarStop } from "./voice-schedule.js";
 import { checkServiceAddressText } from "./service-area-check.js";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { reserveVoiceBooking, dispatchReservedSms } from "./voice-booking-guard.js";
 import { getStore } from "@netlify/blobs";
 import { db } from "../db/index.js";
@@ -25,7 +26,7 @@ import {
   stateIsBookable,
   needsStainNotice,
   STAIN_NOTICE,
-  windowLabel,
+  appointmentTimeLabel,
   type VoiceCallState
 } from "./voice-agent.js";
 
@@ -55,10 +56,12 @@ export async function checkVoiceAvailability(state: VoiceCallState, reader: Pick
   durationMinutes?: number;
   assignedTo?: number | null;
   reason?: string;
+  officeReview?: boolean;
 }> {
   const at = appointmentTime(state);
   if (!at) return { available: false, reason: "That appointment date or time could not be read" };
   const now = Date.now();
+  if (isSameDayAppointment(at,new Date(now))) return {available:false,officeReview:true,reason:"Same-day service needs an office check of crew, van and travel availability. I cannot verify a same-day opening automatically."};
   if (at.getTime() < now + 60 * 60 * 1000) {
     return { available: false, reason: "Appointments need at least one hour of lead time" };
   }
@@ -74,15 +77,9 @@ export async function checkVoiceAvailability(state: VoiceCallState, reader: Pick
   }
 
   const durationMinutes = durationFor(state);
-  const localHour = Number(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "America/New_York",
-      hour: "2-digit",
-      hourCycle: "h23"
-    }).format(at)
-  );
-  if (localHour + durationMinutes / 60 > 18) {
-    return { available: false, reason: "That service would run beyond DCA's 6 PM closing time" };
+  const minute=state.requestedMinute??legacyWindowMinute(state.requestedWindow!);
+  if (!fitsOperatingHours(minute,durationMinutes)) {
+    return { available:false, reason:"That service would run outside DCA's 9 AM to 6 PM service day" };
   }
 
   let assignedTo = configuredCrewId();
@@ -92,11 +89,11 @@ export async function checkVoiceAvailability(state: VoiceCallState, reader: Pick
       .from(employees)
       .where(and(eq(employees.id, assignedTo), eq(employees.active, true)))
       .limit(1);
-    if (!crew) assignedTo = null;
+    if (!crew) return {available:false,officeReview:true,reason:"The configured booking crew is not currently verified as available for assignments."};
   }
 
-  const startIso = at.toISOString();
-  const endIso = new Date(at.getTime() + durationMinutes * 60_000).toISOString();
+  const bounds=calendarBounds(at,durationMinutes);
+  const startIso=bounds.start.toISOString(),endIso=bounds.end.toISOString();
   // A named crew cannot be double-booked. The broader capacity setting only
   // applies when the office has not pinned voice bookings to one employee.
   const slotCapacity = assignedTo ? 1 : capacity();
@@ -106,7 +103,7 @@ export async function checkVoiceAvailability(state: VoiceCallState, reader: Pick
     .where(
       and(
         inArray(jobs.status, ACTIVE_STATUSES),
-        assignedTo ? eq(jobs.assignedTo, assignedTo) : undefined,
+        assignedTo ? or(eq(jobs.assignedTo, assignedTo),isNull(jobs.assignedTo)) : undefined,
         sql`${jobs.scheduledFor} < ${endIso}::timestamp`,
         sql`${jobs.scheduledFor} + make_interval(mins => ${jobs.durationMinutes}) > ${startIso}::timestamp`
       )
@@ -118,8 +115,41 @@ export async function checkVoiceAvailability(state: VoiceCallState, reader: Pick
     at,
     durationMinutes,
     assignedTo,
-    reason: clashes.length < slotCapacity ? undefined : "That appointment window is already full"
+    reason: clashes.length < slotCapacity ? undefined : "That calendar window overlaps a booking or its reserved travel buffer"
   };
+}
+
+export async function voiceCalendarAlternatives(state:VoiceCallState):Promise<string[]>{
+ if(!state.requestedDate)return [];
+ const duration=durationFor(state);
+ const now=Date.now();
+ const assignedTo=configuredCrewId();
+ if(assignedTo){
+  const [crew]=await db.select({id:employees.id}).from(employees).where(and(eq(employees.id,assignedTo),eq(employees.active,true))).limit(1);
+  if(!crew)return [];
+ }
+ const candidates:{at:Date;label:string}[]=[];
+ for(const day of candidateDays(state.requestedDate,new Date(now))){
+  for(const minute of candidateMinutes(duration)){
+   if(day===state.requestedDate&&minute===(state.requestedMinute??(state.requestedWindow?legacyWindowMinute(state.requestedWindow):-1)))continue;
+   const at=appointmentTime({...state,requestedDate:day,requestedWindow:windowForMinute(minute),requestedMinute:minute});
+   if(at&&at.getTime()>=now+3600000&&at.getTime()<=now+60*86400000)candidates.push({at,label:day+" at "+minuteLabel(minute)});
+  }
+ }
+ if(!candidates.length)return [];
+ // One bounded calendar query for all alternatives, rather than a separate
+ // database call per half-hour. The final reservation still rechecks under lock.
+ const first=calendarBounds(candidates[0].at,duration).start.toISOString();
+ const last=calendarBounds(candidates[candidates.length-1].at,duration).end.toISOString();
+ const rows=await db.select({at:jobs.scheduledFor,durationMinutes:jobs.durationMinutes,crewId:jobs.assignedTo}).from(jobs).where(and(
+  inArray(jobs.status,ACTIVE_STATUSES),
+  assignedTo?or(eq(jobs.assignedTo,assignedTo),isNull(jobs.assignedTo)):undefined,
+  sql`${jobs.scheduledFor} < ${last}::timestamp`,
+  sql`${jobs.scheduledFor} + make_interval(mins => ${jobs.durationMinutes}) > ${first}::timestamp`
+ ));
+ const stops:CalendarStop[]=rows.flatMap(row=>row.at?[{...row,at:row.at}]:[]);
+ // Read out only three alternatives per turn; no cap on jobs/day.
+ return candidates.filter(candidate=>!calendarClashes({at:candidate.at,durationMinutes:duration,stops,crewId:assignedTo,capacity:capacity()})).slice(0,3).map(candidate=>candidate.label);
 }
 
 // Mark the attempt before contacting the provider. An ambiguous outcome is
@@ -153,7 +183,7 @@ export async function voiceDepositPaid(jobId: number, requiredCents: number): Pr
 
 export async function bookVoiceAppointment(state: VoiceCallState) {
   const quote = quoteForVoiceState(state);
-  if (!quote || !stateIsBookable(state) || !state.cartReviewed || !state.city || !state.callbackConfirmed || !state.sourceAsked) return { ok:false as const, reason:"This request needs an office quote",officeReview:true };
+  if (!quote || !stateIsBookable(state) || state.existingAppointmentRequested || !state.cartReviewed || !state.city || !state.callbackConfirmed || !state.sourceAsked) return { ok:false as const, reason:"This request needs an office quote",officeReview:true };
   const [existing] = await db.select({id:leads.id,jobId:leads.jobId}).from(leads)
     .where(and(eq(leads.source,"phone"),eq(leads.sourceRef,state.callSid))).limit(1);
   if(existing) return {ok:false as const,reason:"This call already has a request. The office will verify the appointment and any deposit link.",officeReview:true};
@@ -164,7 +194,7 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
 
   const availability = await checkVoiceAvailability(state);
   if (!availability.available || !availability.at || !availability.durationMinutes) {
-    return { ok: false as const, reason: availability.reason || "That time is unavailable" };
+    return { ok: false as const, reason: availability.reason || "That time is unavailable",officeReview:availability.officeReview };
   }
 
   // Atomic, durable claim before any customer, lead, job, SMS or payment-link write.
@@ -193,7 +223,7 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
     subtotalCents: quote.totalCents,
     totalCents: quote.totalCents,
     requestedDate: state.requestedDate,
-    requestedTime: windowLabel(state.requestedWindow),
+    requestedTime: appointmentTimeLabel(state),
     customerNotes:
       `Booked by DCA automated receptionist. 20% deposit of ${money(quote.depositCents)} is required before confirmation.` +
       (state.petTreatment ? " Pet enzyme and odor treatment requested." : ""),

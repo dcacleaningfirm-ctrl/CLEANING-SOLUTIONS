@@ -236,6 +236,7 @@ test("standalone dryer and duct offers use exact catalog, and confirmed safe sco
     assert.equal(quoteForVoiceState(s)?.promotion.code,code);
     assert.equal(quoteForVoiceState(s)?.totalCents,total);
     assert.equal(quoteForVoiceState(s)?.depositCents,dep);
+    if(code==="DRYER175")s=applyVoicePatch(s,{},new Date(),"standalone");
     s=applyVoicePatch(s,{zip:"30303",address:"1 Test Street",requestedDate:"2027-01-05",requestedWindow:"morning",confirmed:true});
     assert.equal(stateIsBookable(s),false);
     s=applyVoicePatch(s,{},new Date(),"yes");
@@ -264,7 +265,8 @@ test("service-first voice intake understands dryer phrase variants, not as calle
     const state=applyVoicePatch(start,patch,new Date(),normalizeVoiceSpeech(phrase));
     assert.equal(quoteForVoiceState(state)?.totalCents,20000);
     assert.equal(quoteForVoiceState(state)?.depositCents,4000);
-    assert.match(nextVoiceQuestion(state)||"",/first and last name/);
+    assert.match(nextVoiceQuestion(state)||"",/only service/);
+    assert.match(nextVoiceQuestion(applyVoicePatch(state,{},new Date(),"standalone"))||"",/first and last name/);
     assert.equal(fallbackVoiceTurn(state,phrase,"2026-12-29").customerName,undefined);
   }
   assert.equal(explicitVoiceService("no dryer vent cleaning"),null);
@@ -337,6 +339,7 @@ test("voice promotion figures match the public pricing source exactly",()=>{
   const pricing=context.window.DCA_PRICING;
   assert.equal(pricing.environmentalFee,25);
   assert.equal(pricing.treatments.dryerVent.price,175);
+  assert.equal(pricing.treatments.dryerVentAddOn.price,60);
   assert.equal(pricing.specials.length,PROMOTIONS.length);
   for(const p of PROMOTIONS)assert.equal(pricing.specials.find((x:any)=>x.code===p.code)?.price,p.price,p.code);
 });

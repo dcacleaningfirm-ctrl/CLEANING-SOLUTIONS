@@ -1,3 +1,4 @@
+import { preferredVoiceTime, legacyWindowMinute, minuteLabel, windowForMinute } from "./voice-schedule.ts";
 import { PROMOTIONS, promotionByCode, type Promotion } from "./promotions.ts";
 
 export const DCA_BUSINESS_NUMBER = "+14704853123";
@@ -22,12 +23,16 @@ export interface VoiceCallState {
   requestedFiveRoomOffer?: "FIVESTEAM" | "FIVEDRY229" | null;
   unverifiedDryerBundle?: boolean;
   carpetAreas: number | null;
+  dryerPlacement?: "standalone"|"addon";
+  masterSizePending?: boolean;
+  bedroomCount?: number;
   fixedScopeConfirmed?: boolean;
   quoteOnly?: boolean;
   cartServices?: VoiceService[];
   cartReviewPending?: boolean;
   cartUncertain?: boolean;
   cartReviewed?: boolean;
+  faqTurns?: number;
   contactReviewPending?: boolean;
   city?: string;
   callbackConfirmed?: boolean;
@@ -40,6 +45,11 @@ export interface VoiceCallState {
   address: string | null;
   requestedDate: string | null;
   requestedWindow: ArrivalWindow | null;
+  preferredTimeText?: string;
+  requestedMinute?: number;
+  scheduleCheckedKey?: string;
+  existingAppointmentRequested?: boolean;
+  sameDayRequested?: boolean;
   confirmed: boolean;
   emptyTurns: number;
   pendingJobId: number | null;
@@ -91,7 +101,7 @@ function fallbackDate(value: string, today: string): string | null {
   const base = new Date(`${today}T12:00:00Z`);
   if (Number.isNaN(base.getTime())) return null;
   const lower = value.toLowerCase();
-  if (/\btoday\b/.test(lower)) return today;
+  if (/\b(?:today|same[ -]day)\b/.test(lower)) return today;
   if (/\btomorrow\b/.test(lower)) {
     base.setUTCDate(base.getUTCDate() + 1);
     return base.toISOString().slice(0, 10);
@@ -113,7 +123,7 @@ function fallbackDate(value: string, today: string): string | null {
 
 /** Normalize common speech-recognition renderings rather than inventing a service. */
 export function normalizeVoiceSpeech(utterance:string):string {
-  return utterance.replace(/\b(?:drier|dry[ -]?er|driver)\s*[- ]?\s*vents?\b/gi,"dryer vent")
+  return utterance.replace(/\b(?:dry|drive)[ -]+event(?:s)?(?:\s+(?:cleaner|cleaning))?\b/gi,"dryer vent cleaning").replace(/\b(?:drier|dry[ -]?er|driver|drying|clothes dryer)\s*[- ]?\s*(?:vents?|events?|ducts?)\b/gi,"dryer vent")
     .replace(/\bdryervents?\b/gi,"dryer vent")
     .replace(/\b(?:h\s*[-. ]\s*v\s*[-. ]\s*a\s*[-. ]\s*c|h vac)\b/gi,"HVAC");
 }
@@ -206,6 +216,30 @@ export function explicitServiceChange(state:VoiceCallState,utterance:string):Voi
  * Keeps the guided booking interview usable during a temporary AI/API outage.
  * This intentionally handles only the answer expected at the current step.
  */
+export const DRYER_PLACEMENT_PROMPT="Is dryer vent cleaning your only service, or are you adding it to another cleaning? Standalone cleaning is 175 dollars plus the 25 dollar environmental fee, 200 dollars total with a 40 dollar deposit. The regular add-on is 60 dollars with a qualifying cleaning service, with no second environmental fee. Repairs and parts are not included in either cleaning rate. Both rates cover standard accessible vents; roof or unusual access requires an office quote. Published bundles have their own price and cannot be stacked.";
+export function dryerPlacementChoice(utterance:string):"standalone"|"addon"|null{
+ const words=normalizeVoiceSpeech(utterance).toLowerCase();
+ const alone=/\b(?:stand[ -]?alone|only dryer|dryer vent only|just (?:the )?dryer|by itself|on its own|only service|just that|only that)\b/.test(words);
+ const add=/\b(?:add[ -]?on|add(?:ing)? (?:it )?to|with another|along with|same appointment|same visit)\b/.test(words);
+ if(alone===add || /\b(?:or|not sure|compare)\b/.test(words))return null;
+ return alone?"standalone":"addon";
+}
+export function masterAreaAnswer(state:VoiceCallState,utterance:string):number|null{
+ if(!state.masterSizePending || !state.bedroomCount)return null;
+ const t=utterance.toLowerCase();
+ if(/\b(?:not sure|don't know|unsure|or)\b/.test(t))return null;
+ if(/\b(?:large|oversized|two areas?|over 250|bigger|big)\b/.test(t)) return state.bedroomCount+1;
+ if(/\b(?:standard|normal|one area|small|under 250|regular)\b/.test(t))return state.bedroomCount;
+ return null;
+}
+export function spokenCallerName(state:VoiceCallState,utterance:string):string|null {
+ const text=utterance.trim();
+ const marked=/^(?:my name is|this is|i am|i'm)\s+/i.test(text);
+ if(!marked && (!state.service||state.customerName))return null;
+ const name=text.replace(/^(?:my name is|this is|i am|i'm)\s+/i,"").trim().replace(/[.!]$/,"");
+ if(explicitVoiceService(name) || /\b(?:clean|cleaning|vent|service|book|appointment|yes|no|hello|need|want|price|quote|today|tomorrow)\b/i.test(name))return null;
+ return /^[a-z][a-z'-]+(?: [a-z][a-z'-]*| [a-z]\.){1,3}$/i.test(name)?name:null;
+}
 export function fallbackVoiceTurn(
   state: VoiceCallState,
   utterance: string,
@@ -222,8 +256,8 @@ export function fallbackVoiceTurn(
 
   if ((!state.service || !state.customerName) && explicitVoiceService(raw)) return {service:explicitVoiceService(raw)};
   if (!state.customerName) {
-    const name = raw.replace(/^(?:my name is|this is|i am|i'm)\s+/i, "").replace(/[^a-z .'-]/gi, "").trim();
-    return name.length >= 2 ? { customerName: name } : {};
+    const name=spokenCallerName(state,raw);
+    return name?{customerName:name}:{};
   }
   if (!state.service) {
     if (/\b(carpet|rug|room)\b/.test(lower)) return { service: "carpet" };
@@ -233,6 +267,7 @@ export function fallbackVoiceTurn(
     if (/\b(move[ -]?(?:in|out)|moving|turnover)\b/.test(lower)) return { service: "move" };
     return {};
   }
+  if (state.masterSizePending) {const count=masterAreaAnswer(state,raw);return count?{carpetAreas:count}:{};}
   if (state.service === "carpet" && !state.carpetAreas) {
     const areas = spokenCount(lower);
     return areas ? { carpetAreas: areas } : {};
@@ -243,6 +278,17 @@ export function fallbackVoiceTurn(
     return {};
   }
   if (needsFixedScope(state) && !state.fixedScopeConfirmed) return {};
+  if (!state.requestedDate) {
+    const requestedDate = fallbackDate(raw, today);
+    return requestedDate ? { requestedDate } : {};
+  }
+  if (!state.requestedWindow) {
+    const time=preferredVoiceTime(raw);if(time?.window)return {requestedWindow:time.window};
+    if (/\blate afternoon\b|\bevening\b/.test(lower)) return { requestedWindow: "late_afternoon" };
+    if (/\bafternoon\b/.test(lower)) return { requestedWindow: "afternoon" };
+    if (/\bmorning\b/.test(lower)) return { requestedWindow: "morning" };
+    return {};
+  }
   if (!state.zip) {
     const zip = raw.match(/\b\d{5}\b/)?.[0];
     return zip ? { zip } : {};
@@ -250,16 +296,6 @@ export function fallbackVoiceTurn(
   if (!state.address) {
     const address = raw.replace(/^(?:the address is|my address is|it is|it's)\s+/i, "").trim();
     return /\d/.test(address) && address.length >= 5 ? { address } : {};
-  }
-  if (!state.requestedDate) {
-    const requestedDate = fallbackDate(raw, today);
-    return requestedDate ? { requestedDate } : {};
-  }
-  if (!state.requestedWindow) {
-    if (/\blate afternoon\b|\bevening\b/.test(lower)) return { requestedWindow: "late_afternoon" };
-    if (/\bafternoon\b/.test(lower)) return { requestedWindow: "afternoon" };
-    if (/\bmorning\b/.test(lower)) return { requestedWindow: "morning" };
-    return {};
   }
   if (/\b(yes|yeah|yep|correct|confirm|that's right|that is right)\b/.test(lower)) return { confirmed: true };
   return {};
@@ -363,6 +399,7 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   if (code && voicePromotion(code) && !["DUCT349","DUCTDRY525","DRYER175","DUCT299","VENTS199"].includes(code)) next.promotionCode = code;
   const areas = Number(patch.carpetAreas);
   if (Number.isInteger(areas) && areas > 0 && areas <= 40) next.carpetAreas = areas;
+  if(state.masterSizePending && masterAreaAnswer(state,utterance)===areas){next.masterSizePending=false;next.confirmed=false;}
   if (typeof patch.petTreatment === "boolean") next.petTreatment = patch.petTreatment;
   const zip = clean(patch.zip, 10).match(/\d{5}/)?.[0];
   if (zip) next.zip = zip;
@@ -372,8 +409,17 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   if (date) next.requestedDate = date;
   if (["morning", "afternoon", "late_afternoon"].includes(String(patch.requestedWindow))) {
     next.requestedWindow = patch.requestedWindow as ArrivalWindow;
+    next.requestedMinute=legacyWindowMinute(next.requestedWindow);
   }
   if (patch.confirmed === true) next.confirmed = true;
+  if(next.requestedDate && (!state.requestedWindow||patch.requestedWindow)){
+    const preferred=preferredVoiceTime(utterance);
+    if(preferred){
+      next.preferredTimeText=preferred.preference||undefined;next.requestedWindow=preferred.window;
+      const match=preferred.preference?.match(/^(\d{1,2})(?::(\d{2}))? ([AP]M)$/);
+      next.requestedMinute=preferred.window&&match?(Number(match[1])%12+(match[3]==="PM"?12:0))*60+Number(match[2]||0):undefined;
+    }
+  }
 
   const requested = spokenFiveRoomOffer(normalizeVoiceSpeech(utterance), state.service === "carpet" ? state.service : next.service, next.carpetAreas);
   const lower = normalizeVoiceSpeech(utterance).toLowerCase();
@@ -396,21 +442,26 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
     next.promotionCode = fixedOffer;
   }
   if (next.service === "duct" && !["DUCT349","DUCTDRY525"].includes(next.promotionCode || "")) next.promotionCode = null;
-  if (next.service === "dryer") next.promotionCode = "DRYER175";
+  if (next.service === "dryer") {
+    const choice=dryerPlacementChoice(utterance);
+    if(choice)next.dryerPlacement=choice;
+    next.promotionCode = next.dryerPlacement==="addon"?null:"DRYER175";
+  }
+  if(next.promotionCode==="FIVEDRY229"||next.promotionCode==="DUCTDRY525")next.dryerPlacement="addon";
   if (next.service === "carpet") {
     next.promotionCode = next.carpetAreas && !next.unverifiedDryerBundle
       ? next.requestedFiveRoomOffer
         ? next.carpetAreas <= 5 ? next.requestedFiveRoomOffer : null
         : carpetPromotionFor(next.carpetAreas)?.code || null
       : null;
-  } else if (next.service && !next.promotionCode) {
+  } else if (next.service && !next.promotionCode && !(next.service==="dryer"&&next.dryerPlacement==="addon")) {
     next.promotionCode = defaultPromotionFor(next.service)?.code || null;
   }
   if (next.service !== state.service || next.promotionCode !== state.promotionCode || next.carpetAreas !== state.carpetAreas) next.fixedScopeConfirmed = false;
   else if (fixedScopeAnswer(state,utterance)) {next.fixedScopeConfirmed = true; next.confirmed=false;}
   // A change to the service or quoted scope needs another spoken confirmation.
   if (next.service !== state.service || next.promotionCode !== state.promotionCode ||
-      next.carpetAreas !== state.carpetAreas || next.petTreatment !== state.petTreatment || next.address !== state.address || next.zip !== state.zip || next.requestedDate !== state.requestedDate || next.requestedWindow !== state.requestedWindow) next.confirmed = false;
+      next.carpetAreas !== state.carpetAreas || next.petTreatment !== state.petTreatment || next.address !== state.address || next.zip !== state.zip || next.requestedDate !== state.requestedDate || next.requestedWindow !== state.requestedWindow || next.requestedMinute !== state.requestedMinute) next.confirmed = false;
   return next;
 }
 
@@ -429,7 +480,8 @@ export function defaultPromotionFor(service: VoiceService | null): Promotion | n
 }
 
 export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
-  if (state.quoteOnly || quoteOnlyService(state.service) || state.cartReviewPending || state.cartUncertain || state.callbackDifferent || state.contactReviewPending) return null;
+  if (state.service==="dryer" && state.dryerPlacement==="addon")return null;
+  if (state.masterSizePending || state.quoteOnly || quoteOnlyService(state.service) || state.cartReviewPending || state.cartUncertain || state.callbackDifferent || state.contactReviewPending) return null;
   const cart=state.cartServices;
   if(cart && (cart.length===0 || (cart.length===1 && cart[0]!==state.service)))return null;
   if(cart && cart.length>1 && !(cart.length===2 && cart.includes("dryer") && ((cart.includes("carpet") && state.promotionCode==="FIVEDRY229" && Boolean(state.carpetAreas && state.carpetAreas<=5))||(cart.includes("duct") && state.promotionCode==="DUCTDRY525"))))return null;
@@ -478,7 +530,10 @@ export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
 export function nextVoiceQuestion(state: VoiceCallState): string | null {
   if (state.quoteOnly || quoteOnlyService(state.service)) return null;
   if (!state.service) return "Which service do you need? Just tell me what you need in your own words. We help with carpet cleaning, air duct cleaning, dryer vent cleaning, upholstery, rugs, mattresses, floor care, move-out cleaning, HVAC and other specialty requests.";
+  if(state.service==="dryer" && !state.dryerPlacement)return DRYER_PLACEMENT_PROMPT;
+  if(state.service==="dryer" && state.dryerPlacement==="addon")return "What other cleaning service would you like to add to the same appointment?";
   if (!state.customerName) return "May I have your first and last name?";
+  if(state.masterSizePending)return "You mentioned a master bedroom. Is it a standard room up to 250 square feet, or a large or oversized room that counts as two carpeted areas? Please say standard or large.";
   if (state.service === "carpet" && !state.carpetAreas) {
     return "How many carpeted rooms or areas need cleaning? A large master bedroom counts as two areas.";
   }
@@ -492,12 +547,12 @@ export function nextVoiceQuestion(state: VoiceCallState): string | null {
   if (needsFixedScope(state) && !state.fixedScopeConfirmed) return state.service==="duct"
     ? "Is this one residential HVAC system with safely accessible components" + (state.promotionCode==="DUCTDRY525" ? " and one standard safely accessible dryer vent" : "") + ", with no repair, mold treatment or unusual access required? Please say yes or no."
     : "Is this one standard safely accessible dryer vent, with no repair, parts or unusual access required? Please say yes or no.";
+  if (!state.requestedDate) return "What specific date would you prefer for your appointment?";
+  if (!state.requestedWindow) {
+    return (state.preferredTimeText?"I noted your preferred time of "+state.preferredTimeText+". ":"")+"What time would you prefer? Please say a specific time during our 9 AM to 6 PM service day. I will check whether enough time is available for your services.";
+  }
   if (!state.zip) return "What is the five-digit ZIP code for the service address?";
   if (!state.address) return "What is the street address where the cleaning will be performed?";
-  if (!state.requestedDate) return "What date would you like the appointment?";
-  if (!state.requestedWindow) {
-    return "Would you prefer morning, afternoon, or late afternoon?";
-  }
   if (!state.confirmed) return confirmationQuestion(state);
   return null;
 }
@@ -510,7 +565,7 @@ export function confirmationQuestion(state: VoiceCallState): string {
  const scope=quote.promotion.summary;
  const lineItems=quote.items.map(item=>item.label+", "+money(item.amountCents)).join("; ");
  const disclosure=needsStainNotice(state.cartServices||[state.service!])?" "+STAIN_NOTICE:"";
- return `I have ${quote.promotion.name}. ${scope} ${state.carpetAreas?"Carpet areas requested: "+state.carpetAreas+". ":""}Itemized order: ${lineItems}. Your service address is ${state.address}, ${state.city||""}, ZIP ${state.zip}, for ${state.requestedDate} in the ${windowLabel(state.requestedWindow)}. The planning total is ${money(quote.totalCents)} including the environmental fee. A 20 percent deposit of ${money(quote.depositCents)} is required before the appointment is confirmed.${disclosure} Please explicitly confirm this entire order and appointment. Is all of that correct?`;
+ return `I have ${quote.promotion.name}. ${scope} ${state.carpetAreas?"Carpet areas requested: "+state.carpetAreas+". ":""}Itemized order: ${lineItems}. Your service address is ${state.address}, ${state.city||""}, ZIP ${state.zip}, for ${state.requestedDate} at ${appointmentTimeLabel(state)} in the ${windowLabel(state.requestedWindow)} window. The planning total is ${money(quote.totalCents)} including the environmental fee. A 20 percent deposit of ${money(quote.depositCents)} is required before the appointment is confirmed.${disclosure} Please explicitly confirm this entire order and appointment. Is all of that correct?`;
 }
 
 export function windowLabel(value: ArrivalWindow | null): string {
@@ -518,15 +573,20 @@ export function windowLabel(value: ArrivalWindow | null): string {
   return value || "requested window";
 }
 
-export function appointmentTime(state: Pick<VoiceCallState, "requestedDate" | "requestedWindow">): Date | null {
+export function appointmentTimeLabel(state:Pick<VoiceCallState,"requestedWindow"|"requestedMinute">):string{
+ return state.requestedWindow?minuteLabel(state.requestedMinute??legacyWindowMinute(state.requestedWindow)):"requested time";
+}
+export function appointmentTime(state: Pick<VoiceCallState, "requestedDate" | "requestedWindow" | "requestedMinute">): Date | null {
   if (!state.requestedDate || !state.requestedWindow) return null;
-  const hour = state.requestedWindow === "morning" ? 9 : state.requestedWindow === "afternoon" ? 13 : 16;
+  const minute=state.requestedMinute??legacyWindowMinute(state.requestedWindow);
+  if(windowForMinute(minute)!==state.requestedWindow)return null;
+  const hour=Math.floor(minute/60);
   const [year, month, day] = state.requestedDate.split("-").map(Number);
   if (![year, month, day].every(Number.isFinite)) return null;
 
   // Convert an Atlanta wall-clock appointment to a UTC instant without adding
   // a date library. The second pass accounts for daylight-saving changes.
-  const wanted = Date.UTC(year, month - 1, day, hour, 0, 0);
+  const wanted = Date.UTC(year, month - 1, day, hour, minute%60, 0);
   let guess = wanted;
   for (let pass = 0; pass < 2; pass++) {
     const parts = new Intl.DateTimeFormat("en-US", {
@@ -564,6 +624,7 @@ export function stateIsBookable(state: VoiceCallState): boolean {
       state.requestedDate &&
       state.requestedWindow &&
       state.confirmed &&
+      (state.service!=="dryer"||state.dryerPlacement==="standalone") &&
       (!needsFixedScope(state) || state.fixedScopeConfirmed) &&
       !state.quoteOnly &&
       quoteForVoiceState(state)

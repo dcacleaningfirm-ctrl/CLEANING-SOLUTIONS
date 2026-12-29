@@ -1,3 +1,4 @@
+import {preferredVoiceTime} from "./voice-schedule.ts";
 import {normalizeVoiceSpeech,hvacQuoteRequest,explicitVoiceService,unsupportedVoiceScope, needsStainNotice, STAIN_NOTICE, type VoiceCallState,type VoiceService} from "./voice-agent.ts";
 const labels:Record<VoiceService,string>={carpet:"carpet cleaning",duct:"air duct cleaning",dryer:"dryer vent cleaning",upholstery:"upholstery cleaning",move:"move-in/move-out cleaning",hvac:"HVAC service",rug:"area rug cleaning",mattress:"mattress cleaning",tile:"tile and grout cleaning",hard_floor:"hard floor cleaning",luxury_furniture:"specialty furniture cleaning",pet_odor:"pet odor treatment",mold:"mold treatment",water_extraction:"water extraction",restoration:"restoration",commercial:"commercial cleaning",combo:"carpet and air ducts",treatment:"specialty treatment"};
 export function cartLabel(items:VoiceService[]):string{return items.map(x=>labels[x]).join(", ");}
@@ -12,7 +13,7 @@ export function spokenCartServices(utterance:string):VoiceService[]{
  const text=normalizeVoiceSpeech(utterance).toLowerCase();
  const matches:VoiceService[]=[];
  const add=(service:VoiceService,pattern:RegExp)=>{if(pattern.test(text))matches.push(service);};
- add("carpet",/\b(?:carpets?|carpet cleaning|(?:five|5|three|3|four|4) rooms?)\b/);
+ add("carpet",/\b(?:carpets?|carpet cleaning|(?:five|5|three|3|four|4) (?:rooms?|bedrooms?))\b/);
  add("duct",/\b(?:air ducts?|duct cleaning|air duct cleaning)\b/);
  add("dryer",/\bdryer vent\b/);
  add("rug",/\b(?:area rugs?|rugs?)\b/);
@@ -26,6 +27,7 @@ export function spokenCartServices(utterance:string):VoiceService[]{
  add("mold",/\b(?:mold|mould)\b/);
  add("water_extraction",/\b(?:flood|water damage|water extraction|wet vac)\b/);
  add("restoration",/\b(?:restoration|restore)\b/);
+ if(matches.includes("restoration") && /\bcarpet restoration\b/.test(text) && !/\bcarpet cleaning\b/.test(text)){const i=matches.indexOf("carpet");if(i>=0)matches.splice(i,1);}
  add("treatment",/\b(?:antimicrobial|heavy.soil|sanitizer)\b/);
  if(matches.includes("duct")){const i=matches.indexOf("treatment");if(i>=0 && /\bsanitizer\b/.test(text)) matches.splice(i,1);}
  if(hvacQuoteRequest(text))matches.push("hvac");
@@ -44,7 +46,8 @@ export function editVoiceCart(state:VoiceCallState,utterance:string):CartEdit{
  if(remove && (add||replace) && picked.length>1)return {items:[...new Set([...items,...picked])],uncertain:true,removed:false};
  if(remove){if(!items.length||!picked.some(x=>items.includes(x)))return null;return {items:items.filter(x=>!picked.includes(x)),uncertain:false,removed:true};}
  if(replace)return {items:picked,uncertain:unsupportedVoiceScope(text),removed:false};
- if(state.cartServices && picked.length===1 && items.length===1 && picked[0]!==items[0] && /\b(?:cleaning|service)\b/.test(text))return {items:[...new Set([...items,...picked])],uncertain:true,removed:false};
+ // Bare service names spoken after another item are additions, not replacements.
+ if(items.length && picked.some(x=>!items.includes(x)) && /\b(?:dryer vent|air duct|carpet cleaning|upholstery|mattress|area rug|tile|grout|hard floor|move[ -]?(?:in|out)|hvac|pet odor)\b/.test(text))return {items:[...new Set([...items,...picked])],uncertain:unsupportedVoiceScope(text),removed:false};
  if((add && items.length)||picked.length>1||state.cartReviewPending&&picked.length) return {items:[...new Set([...items,...picked])],uncertain:unsupportedVoiceScope(text),removed:false};
  return null;
 }
@@ -53,17 +56,21 @@ export function setVoiceCart(state:VoiceCallState,edit:NonNullable<CartEdit>,utt
  const carpet=items.includes("carpet"), duct=items.includes("duct"), dryer=items.includes("dryer");
  const supported=items.length===1&&["carpet","duct","dryer"].includes(items[0])||items.length===2&&dryer&&(carpet||duct);
  const primary=carpet?"carpet":duct?"duct":items[0]||null;
- const areaMatch=utterance.match(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:standard\s+)?(?:rooms?|areas?)\b/i);
+ const areaMatch=utterance.match(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:standard\s+)?(?:rooms?|areas?|bedrooms?)\b/i);
  const n=areaMatch?Number(areaMatch[1])||["","one","two","three","four","five","six","seven","eight","nine","ten"].indexOf(areaMatch[1].toLowerCase()):null;
- const areas=carpet?(n||state.carpetAreas):null;
+ const masterMention=/\bmaster (?:bed)?room\b/i.test(utterance);
+ const bedroomMatch=/\b(?:bedrooms?|master bedroom)\b/i.test(utterance);
+ const bedroomCount=carpet && masterMention && bedroomMatch && n? n : carpet?state.bedroomCount:undefined;
+ const masterSizePending=Boolean(carpet && (state.masterSizePending || masterMention && bedroomCount));
+ const areas=carpet?(masterSizePending?null:n||state.carpetAreas):null;
  const combo=items.length===2&&dryer;
  const promo=combo&&carpet?(areas&&areas<=5?"FIVEDRY229":null):combo&&duct?"DUCTDRY525":items.length===1&&!unchanged?primary==="dryer"?"DRYER175":primary==="carpet"&&areas?(areas<=3?"CARPET119":areas<=5?"FIVESTEAM":areas<=10?"CARPET350":null):null:unchanged?state.promotionCode:null;
  const uncertain=edit.uncertain||Boolean(state.cartUncertain);
- return {...state,turn:state.turn+1,updatedAt:new Date().toISOString(),service:primary,cartServices:items,cartReviewPending:true,cartReviewed:false,cartUncertain:uncertain,quoteOnly:!supported||uncertain,carpetAreas:areas,promotionCode:promo,requestedFiveRoomOffer:combo&&carpet?"FIVEDRY229":null,unverifiedDryerBundle:false,petTreatment:items.includes("pet_odor")?true:state.petTreatment===false?false:null,fixedScopeConfirmed:false,confirmed:false,emptyTurns:0};
+ return {...state,turn:state.turn+1,updatedAt:new Date().toISOString(),service:primary,cartServices:items,dryerPlacement:dryer?(items.length>1?"addon":items.length===1?"standalone":undefined):undefined,cartReviewPending:true,cartReviewed:false,cartUncertain:uncertain,quoteOnly:!supported||uncertain,carpetAreas:areas,masterSizePending,bedroomCount,promotionCode:promo,requestedFiveRoomOffer:combo&&carpet?"FIVEDRY229":null,unverifiedDryerBundle:false,petTreatment:items.includes("pet_odor")?true:state.petTreatment===false?false:null,fixedScopeConfirmed:false,confirmed:false,emptyTurns:0};
 }
 export function cartReviewQuestion(state:VoiceCallState):string{
  const items=cartItems(state);
- return items.length ? `I have ${cartLabel(items)} in one service request.${needsStainNotice(items)?" "+STAIN_NOTICE:""} Is there anything else you would like to add or remove? Say no when your list is complete.` : "Your service list is empty. What service would you like to add?";
+ return items.length ? `I have ${cartLabel(items)} in one service request.${items.includes("dryer")&&items.length>1?" The dryer vent cleaning is an add-on to the same visit. The regular add-on rate is 60 dollars with qualifying cleaning. If a published bundle applies, we use its bundle price instead, with one environmental fee and no stacked offers. Repairs and parts are not included in either cleaning rate. Roof or unusual access needs a separate office quote.":""}${needsStainNotice(items)?" "+STAIN_NOTICE:""} Is there anything else you would like to add or remove? Say no when your list is complete.` : "Your service list is empty. What service would you like to add?";
 }
 export function cartDone(utterance:string):boolean{return /^(?:no|no thanks|no thank you|nothing else|that's all|that is all|all done|done|complete|that is correct)[.! ]*$/i.test(utterance.trim());}
 
@@ -74,6 +81,8 @@ export function callbackLastFour(caller:string):string|null{
 export function contactReviewQuestion(state:VoiceCallState):string|null{
  if(!state.zip)return "What is the five-digit ZIP code for the service address?";
  if(!state.city)return "What city is the service address in? I have ZIP "+(state.zip||"unconfirmed")+".";
+ if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.address)return "What street address is the service appointment at?";
+ if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.requestedWindow&&!state.preferredTimeText)return "What specific time would you prefer? The office must verify the route.";
  if(!state.callbackConfirmed && !state.callbackDifferent){
    const last=callbackLastFour(state.callerPhone);
    return last?"Is the number you are calling from, ending in "+last.split("").join(" ")+", the best callback number?":"May the office use your current caller number to reach you?";
@@ -86,6 +95,8 @@ export function applyContactReview(state:VoiceCallState,utterance:string):VoiceC
  const text=utterance.trim();let next={...state,turn:state.turn+1,updatedAt:new Date().toISOString(),emptyTurns:0,confirmed:false};
  if(!state.zip){const zip=text.match(/\b\d{5}\b/)?.[0];if(!zip)return null;next.zip=zip;return next;}
  if(!state.city){const name=text.replace(/^(?:city is|it's|it is|i'm in|in)\s+/i,"").trim();if(!/^[a-z][a-z .'-]{1,60}$/i.test(name)||/^(yes|no|correct|skip)$/i.test(name))return null;next.city=name;return next;}
+ if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.address){if(!/\d/.test(text)||text.length<5)return null;next.address=text.slice(0,160);return next;}
+ if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.requestedWindow&&!state.preferredTimeText){const time=preferredVoiceTime(text);if(!time)return null;next.preferredTimeText=time.preference||undefined;next.requestedWindow=time.window;return next;}
  if(!state.callbackConfirmed && !state.callbackDifferent){
   if(/^(?:yes|correct|that's right|that is right|same number)[.! ]*$/i.test(text)){next.callbackConfirmed=true;return next;}
   if(/^(?:no|different|not this number|not the same)[.! ]*$/i.test(text)){next.callbackDifferent=true;return next;}
