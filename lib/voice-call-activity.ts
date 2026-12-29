@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { VoiceCallState } from "./voice-agent.js";
+import {CARPET_TREATMENT_LABELS} from "./voice-carpet-advice.ts";
 import { isPrimaryFunnelSite } from "./source-funnel.js";
 
 const STATUS = new Set(["queued","initiated","ringing","in-progress","completed","busy","no-answer","failed","canceled"]);
@@ -31,9 +32,11 @@ export function activityDetails(state:VoiceCallState):Record<string,unknown> {
   const details:Record<string,unknown>={};
   // This is a scheduler draft, not verified identity or a confirmed quote.
   if(state.customerName)details.customerName=state.customerName.slice(0,120);
-  if(state.service)details.service=state.cartServices?.length?state.cartServices.join(", "):state.service;
+  if(state.service)details.service=(state.cartServices?.length?state.cartServices.join(", "):state.service)+(state.carpetTreatmentRequested?" — "+CARPET_TREATMENT_LABELS[state.carpetTreatmentRequested]:"");
   if(state.promotionCode)details.promotionCode=state.promotionCode;
   if(state.city)details.city=state.city;
+  // Retain only a caller-supplied street parsed at the location step, not an arbitrary raw address.
+  if(state.address&&state.streetAddressCaptured)details.address=state.address.slice(0,160);
   if(state.callbackConfirmed)details.callbackConfirmed=true;
   if(state.callbackPhone)details.callbackPhone=state.callbackPhone;
   if(state.reportedSource)details.reportedSource=state.reportedSource;

@@ -39,8 +39,9 @@ import {
   twiml
 } from "./twilio-voice.ts";
 
-import {cartItems, cartLabel, editVoiceCart, setVoiceCart, cartReviewQuestion, cartDone, cartProceed, cartPlanningTotal, contactReviewQuestion, applyContactReview, spokenCartServices, possibleDryerVent, unfinishedCartIntent} from "./voice-cart.ts";
+import {cartItems, cartLabel, editVoiceCart, setVoiceCart, cartReviewQuestion, cartDone, cartProceed, cartPlanningTotal, contactReviewQuestion, applyContactReview, spokenCartServices, possibleDryerVent, unfinishedCartIntent, captureSpokenLocation, stateOnlyLocation} from "./voice-cart.ts";
 import {voiceFaqAnswer} from "./voice-faq.ts";
+import {CARPET_ADVICE_EXPLANATION,CARPET_CONDITION_QUESTION,carpetAdviceQuestion,carpetCondition,carpetAdviceRecommendation,carpetAdvicePrice,selectCarpetAdvice,acceptCarpetAdvice} from "./voice-carpet-advice.ts";
 import {preferredVoiceTime} from "./voice-schedule.ts";
 
 
@@ -181,6 +182,98 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
     await store.setJSON(callSid, state);
     const retry=state.pendingDryerClarification?"I did not hear that. Did you mean dryer vent cleaning"+(cartItems(state).some(item=>item!=="dryer")?" as an add-on":"")+"? Please say yes or no.":"I did not hear that. Please say it again.";
     return twiml(`${gather(retry)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  // Capture explicit contact/location data before answering a compound FAQ.
+  // Never infer a city from ZIP, and never interpret a state-only response as a city.
+  let locationAck="";
+  const expectedLocation=state.contactReviewPending?contactReviewQuestion(state):nextVoiceQuestion(state);
+  const collectingLocation=!state.cartReviewPending&&!state.pendingDryerClarification&&!state.carpetAdvice&&
+    Boolean(expectedLocation&&(expectedLocation.startsWith("What is the five-digit ZIP")||expectedLocation.startsWith("What city is the service address")||expectedLocation.startsWith("What is the street address")||expectedLocation.startsWith("What street address")));
+  if(collectingLocation&&!likelyHumanRequest(utterance)&&!likelyCommercialRequest(utterance)){
+    if(state.contactReviewPending&&!state.city&&state.zip&&stateOnlyLocation(utterance)){
+      state.emptyTurns+=1;state.updatedAt=new Date().toISOString();
+      if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I have the location details you provided. The office can confirm the missing service city.")));
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather("Georgia is the state. What city is the service address in?")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    const captured=captureSpokenLocation(state,utterance);
+    if(captured){
+      state=captured.state;locationAck=captured.ack;
+      if(carpetAdviceQuestion(utterance)){
+        // Persist the location even when the advice temporarily interrupts the step.
+        await store.setJSON(callSid,state);capture();
+      }else{
+        const answer=voiceFaqAnswer(state,utterance);
+        let follow=state.contactReviewPending?contactReviewQuestion(state):nextVoiceQuestion(state);
+        if(!state.contactReviewPending&&follow?.startsWith("I have ")&&contactReviewQuestion(state)){
+          state={...state,contactReviewPending:true};follow=contactReviewQuestion(state);
+        }
+        if(!follow&&state.contactReviewPending){
+          state={...state,contactReviewPending:false};
+          if(state.quoteOnly||state.cartUncertain)return finishCall(twiml(transfer(SHACOLE_NUMBER,locationAck+" The office will confirm your itemized quote and availability.")));
+          follow=nextVoiceQuestion(state);
+        }
+        await store.setJSON(callSid,state);capture();
+        if(follow?.startsWith("I have ")&&!state.contactReviewPending)return scheduleReply(follow);
+        return twiml(`${gather([locationAck,answer,follow||"Please tell me any additional service details."].filter(Boolean).join(" "))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+      }
+    }
+  }
+
+  // Carpet treatment advice is a separate conversation, not a cart edit or
+  // final booking consent. Return to the exact pending order/contact step.
+  const resumeAfterAdvice=async(prefix:string)=>{
+    const question=state!.cartReviewPending?cartReviewQuestion(state!):state!.contactReviewPending?contactReviewQuestion(state!):nextVoiceQuestion(state!);
+    await store.setJSON(callSid,state!);capture();
+    if(question?.startsWith("I have ")&&!state!.cartReviewPending)return scheduleReply(question);
+    return twiml(`${gather(prefix+" "+(question||"What else can I help you with?"))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  };
+  if(!state.pendingDryerClarification&&!likelyHumanRequest(utterance)&&!likelyCommercialRequest(utterance)){
+    if(carpetAdviceQuestion(utterance)){
+      const condition=carpetCondition(utterance);
+      state={...state,carpetAdvice:condition?{phase:"choice",choice:condition}:{phase:"condition"},confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString(),emptyTurns:0};
+      await store.setJSON(callSid,state);
+      return twiml(`${gather((locationAck?locationAck+" ":"")+CARPET_ADVICE_EXPLANATION+" "+(!condition&&/\b(?:how much|price|cost|rate|compare|difference)\b/i.test(utterance)?"The five-room steam package is $184, deep is $259 and deep with pet enzyme is $319, each including one environmental fee for its defined scope. ":"")+(condition?carpetAdviceRecommendation(state,condition):CARPET_CONDITION_QUESTION))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    if(state.carpetAdvice?.phase==="condition"){
+      if(/^(?:skip|no thanks|never mind|keep (?:my|the) (?:order|request))[.! ]*$/i.test(utterance)){
+        state={...state,carpetAdvice:undefined,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+        return resumeAfterAdvice("Of course. I have not changed your request.");
+      }
+      const condition=carpetCondition(utterance);
+      if(condition){
+        state={...state,carpetAdvice:{phase:"choice",choice:condition},turn:state.turn+1,updatedAt:new Date().toISOString(),confirmed:false,emptyTurns:0};
+        await store.setJSON(callSid,state);
+        return twiml(`${gather(carpetAdviceRecommendation(state,condition))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+      }
+      const other=voiceFaqAnswer(state,utterance);
+      if(other){state={...state,faqTurns:(state.faqTurns||0)+1,updatedAt:new Date().toISOString()};await store.setJSON(callSid,state);return twiml(`${gather(other+" "+CARPET_CONDITION_QUESTION)}<Redirect method="POST">/api/voice/turn</Redirect>`);}
+      // If the caller cannot describe condition, offer assessment without
+      // forcing a transfer or changing the original order.
+      state={...state,carpetAdvice:{phase:"choice",choice:"assessment"},turn:state.turn+1,updatedAt:new Date().toISOString(),confirmed:false};
+      await store.setJSON(callSid,state);
+      return twiml(`${gather(carpetAdviceRecommendation(state,"assessment"))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    if(state.carpetAdvice?.phase==="choice"&&state.carpetAdvice.choice){
+      const choice=state.carpetAdvice.choice;
+      if(acceptCarpetAdvice(utterance,choice)){
+        const selection=selectCarpetAdvice(state,choice);
+        state={...selection,turn:state.turn+1,updatedAt:new Date().toISOString(),confirmed:false};
+        const explanation=choice==="assessment"?"I have kept your original request unchanged.":"I noted your selection. "+(state.quoteOnly||!cartPlanningTotal(state)?carpetAdvicePrice(state,choice):"");
+        return resumeAfterAdvice(explanation);
+      }
+      if(/^(?:no|no thanks|no thank you|keep (?:my|the) (?:order|request|steam cleaning)|skip|not now)[.! ]*$/i.test(utterance)){
+        state={...state,carpetAdvice:undefined,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+        return resumeAfterAdvice("No problem. Your request remains unchanged.");
+      }
+      const other=voiceFaqAnswer(state,utterance);
+      if(other){state={...state,faqTurns:(state.faqTurns||0)+1,updatedAt:new Date().toISOString()};await store.setJSON(callSid,state);return twiml(`${gather(other+" Would you like me to request the recommended option? Please say yes or no.")}<Redirect method="POST">/api/voice/turn</Redirect>`);}
+      // Ambiguity is not permission. Cancel advice after an unclear reply
+      // instead of trapping the caller or transferring the whole order.
+      state={...state,carpetAdvice:undefined,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      return resumeAfterAdvice("I did not get a clear yes, so I have not changed your request.");
+    }
   }
 
   // A plausible ASR substitution is not an actual service selection. Confirm
@@ -492,7 +585,8 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
   state = applyVoicePatch(state, patch, new Date(), utterance);
   if(!wasFixedScope && !wasFixed && state.fixedScopeConfirmed)state.fixedScopeConfirmed=false;
   capture();
-  if(state.petTreatment || quoteOnlyService(state.service)){
+  const deepOutsideScope=["FIVEDEEP","FIVEPET"].includes(state.requestedFiveRoomOffer||"")&&Boolean(state.carpetAreas&&state.carpetAreas>5);
+  if(state.petTreatment || quoteOnlyService(state.service) || deepOutsideScope){
     const items=cartItems(state);if(state.petTreatment&&!items.includes("pet_odor"))items.push("pet_odor");
     state={...state,cartServices:items,cartReviewPending:true,quoteOnly:true,confirmed:false};
     await store.setJSON(callSid,state);capture();

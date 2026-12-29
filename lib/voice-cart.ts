@@ -73,10 +73,11 @@ export function setVoiceCart(state:VoiceCallState,edit:NonNullable<CartEdit>,utt
  const bedroomCount=carpet && masterMention && bedroomMatch && n? n : carpet?state.bedroomCount:undefined;
  const masterSizePending=Boolean(carpet && (state.masterSizePending || masterMention && bedroomCount));
  const areas=carpet?(masterSizePending?null:n||state.carpetAreas):null;
+ const retainedDeep=carpet&&["FIVEDEEP","FIVEPET"].includes(state.requestedFiveRoomOffer||"")?state.requestedFiveRoomOffer as "FIVEDEEP"|"FIVEPET":null;
  const combo=items.length===2&&dryer;
- const promo=combo&&carpet?(areas&&areas<=5?"FIVEDRY229":null):combo&&duct?"DUCTDRY525":items.length===1&&!unchanged?primary==="dryer"?"DRYER175":primary==="carpet"&&areas?(areas<=3?"CARPET119":areas<=5?"FIVESTEAM":areas<=10?"CARPET350":null):null:unchanged?state.promotionCode:null;
+ const promo=retainedDeep?(items.length===1&&areas&&areas<=5?retainedDeep:null):combo&&carpet?(areas&&areas<=5?"FIVEDRY229":null):combo&&duct?"DUCTDRY525":items.length===1&&!unchanged?primary==="dryer"?"DRYER175":primary==="carpet"&&areas?(areas<=3?"CARPET119":areas<=5?"FIVESTEAM":areas<=10?"CARPET350":null):null:unchanged?state.promotionCode:null;
  const uncertain=edit.uncertain||Boolean(state.cartUncertain);
- return {...state,turn:state.turn+1,updatedAt:new Date().toISOString(),service:primary,cartServices:items,dryerPlacement:dryer?(items.length>1?"addon":items.length===1?"standalone":undefined):undefined,cartReviewPending:true,cartReviewed:false,cartUncertain:uncertain,quoteOnly:!supported||uncertain,carpetAreas:areas,masterSizePending,bedroomCount,promotionCode:promo,requestedFiveRoomOffer:combo&&carpet?"FIVEDRY229":null,unverifiedDryerBundle:false,petTreatment:items.includes("pet_odor")?true:state.petTreatment===false?false:null,fixedScopeConfirmed:false,confirmed:false,emptyTurns:0};
+ return {...state,turn:state.turn+1,updatedAt:new Date().toISOString(),service:primary,carpetTreatmentRequested:carpet?state.carpetTreatmentRequested:undefined,cartServices:items,dryerPlacement:dryer?(items.length>1?"addon":items.length===1?"standalone":undefined):undefined,cartReviewPending:true,cartReviewed:false,cartUncertain:uncertain,quoteOnly:!supported||uncertain||Boolean(retainedDeep&&items.length>1),carpetAreas:areas,masterSizePending,bedroomCount,promotionCode:promo,requestedFiveRoomOffer:retainedDeep||(combo&&carpet?"FIVEDRY229":null),unverifiedDryerBundle:false,petTreatment:items.includes("pet_odor")?true:state.petTreatment===false?false:null,fixedScopeConfirmed:false,confirmed:false,emptyTurns:0};
 }
 /** An early planning quote is safe only for the known catalog scope. It
  * never authorizes a payment or confirms that access/crew are available. */
@@ -89,7 +90,8 @@ export function cartPlanningTotal(state:VoiceCallState):string|null{
 }
 export function cartReviewQuestion(state:VoiceCallState):string{
  const items=cartItems(state),price=cartPlanningTotal(state);
- return items.length ? `I have ${cartLabel(items)} in one service request.${price?" "+price:""}${items.includes("dryer")&&items.length>1?" Dryer vent cleaning is an add-on to this visit. Repairs and parts are not included in either cleaning rate. Roof or unusual access needs a separate office quote.":""}${needsStainNotice(items)?" "+STAIN_NOTICE:""} Would you like to add or remove anything? Say done to continue.` : "Your service list is empty. What service would you like to add?";
+ const variant=state.carpetTreatmentRequested==="deep"?" Deep cleaning with shampoo requested.":state.carpetTreatmentRequested==="deep_pet"?" Deep cleaning with pet enzyme treatment requested.":state.carpetTreatmentRequested==="pet_review"?" Pet enzyme treatment assessment requested.":"";
+ return items.length ? `I have ${cartLabel(items)} in one service request.${variant}${price?" "+price:""}${state.quoteOnly&&items.includes("pet_odor")?" Pet enzyme treatment depends on affected scope and home size, so the office will itemize the combined request before asking for any deposit.":""}${items.includes("dryer")&&items.length>1?" Dryer vent cleaning is an add-on to this visit. Repairs and parts are not included in either cleaning rate. Roof or unusual access needs a separate office quote.":""}${needsStainNotice(items)?" "+STAIN_NOTICE:""} Would you like to add or remove anything? Say done to continue.` : "Your service list is empty. What service would you like to add?";
 }
 export function cartProceed(utterance:string):boolean{return /^(?:please )?(?:request|choose|select|pick|schedule|book|set|give me|let['’]s (?:choose|schedule|book)) (?:my |a |the |preferred )?(?:appointment|appointment time|date|time|booking|service)(?: time)?[.! ]*$/i.test(utterance.trim());}
 export function cartDone(utterance:string):boolean{return /^(?:no[,. ]*(?:(?:thanks|thank you|nothing else|that['’]s (?:all|it)|that is (?:all|it)|no more|more|nothing|more (?:services|to add)|i['’]m done))?|nothing (?:else|more)(?: to add)?|that['’]s (?:all|it)|that is (?:all|it|correct)|all done|i['’]m done|done|complete|no more(?: services| to add)?)[.! ]*$/i.test(utterance.trim());}
@@ -111,11 +113,41 @@ export function contactReviewQuestion(state:VoiceCallState):string|null{
  if(!state.sourceAsked)return "One optional question: how did you hear about DCA? You can say skip.";
  return null;
 }
+/** Only caller-supplied fields; never derive a city or address from a ZIP. */
+export function stateOnlyLocation(text:string):boolean{
+ return /^(?:state is |in )?(?:g\.?\s*a\.?|georgia)[.! ]*$/i.test(text.trim());
+}
+export function captureSpokenLocation(state:VoiceCallState,utterance:string):{state:VoiceCallState;ack:string}|null{
+ const text=utterance.trim();
+ const questionStart=text.search(/(?:[,.;]\s*|\s+)(?:how much|how (?:do|does|would)|what(?:'s| is| are| does)|can you|do you)\b/i);
+ const prefix=(questionStart>=0?text.slice(0,questionStart):text).trim().replace(/[.!]$/,"");
+ const street=prefix.match(/^(?:(?:my |the )?address (?:is )?|it's |it is )?(\d{1,6}\s+[a-z0-9][a-z0-9 .'-]{1,100}\s+(?:street|st|road|rd|drive|dr|avenue|ave|lane|ln|court|ct|way|boulevard|blvd|circle|cir|place|pl|parkway|pkwy|terrace|ter|trail|trl)(?:\s+(?:north|south|east|west|n\.?e\.?|n\.?w\.?|s\.?e\.?|s\.?w\.?))?(?:\s+(?:apt|apartment|unit|suite|#)\s*[a-z0-9-]+)?)(?:[,. ]+)?$/i);
+ let zip:string|undefined,address:string|undefined,city:string|undefined;
+ if(!state.address&&street)address=street[1].trim().slice(0,160);
+ // A five-digit house number is not necessarily a ZIP; accept a standalone
+ // ZIP or the explicitly separated prefix of a compound FAQ.
+ const zipCapture=prefix.match(/^(?:(?:my |the )?zip(?: code)? (?:is )?)?(\d{5})(?:-\d{4})?[, .]*$/i);
+ if(!state.zip&&!street&&zipCapture)zip=zipCapture[1];
+ if(!state.city&&!street&&!zipCapture&&!stateOnlyLocation(prefix)){
+  const cityZip=prefix.match(/^([a-z][a-z .'-]{1,60}?)[, ]+(?:GA|Georgia)[, ]*(\d{5})(?:-\d{4})?$/i);
+  const cityWithState=prefix.replace(/[, ]+(?:GA|Georgia)[.! ]*$/i,"");
+  const name=(cityZip?cityZip[1]:cityWithState).replace(/^(?:city is|my city is|it's|it is|i'm in|in)\s+/i,"").trim();
+  if((state.contactReviewPending||cityZip)&&state.zip&&/^[a-z][a-z .'-]{1,60}$/i.test(name)&&name.split(/\s+/).length<=5&&!/\b(?:yes|no|correct|skip|don't|know|unsure|unknown|what|how|can|please|address|zip|cleaning|carpet|service|appointment|state)\b/i.test(name)&&!stateOnlyLocation(name)&&name.length>2){
+   city=name;
+  }else if(cityZip&&!state.zip&&!stateOnlyLocation(name)&&name.length>2&&/^[a-z][a-z .'-]{1,60}$/i.test(name)&&name.split(/\s+/).length<=5&&!/\b(?:yes|no|correct|skip|don't|know|unsure|unknown|what|how|can|please|address|zip|cleaning|carpet|service|appointment|state)\b/i.test(name)){city=name;zip=cityZip[2];}
+  if(cityZip&&state.zip&&cityZip[2]!==state.zip)return null;
+ }
+ if(!zip&&!address&&!city)return null;
+ const ack=[zip?"I have ZIP "+zip+".":null,address?"I have noted your street address.":null,city?"I have noted "+city+" as your service city.":null].filter(Boolean).join(" ");
+ return {state:{...state,...(zip?{zip}:{}),...(address?{address,streetAddressCaptured:true}:{}),...(city?{city}:{}),turn:state.turn+1,updatedAt:new Date().toISOString(),emptyTurns:0,confirmed:false,scheduleCheckedKey:undefined},ack};
+}
 export function applyContactReview(state:VoiceCallState,utterance:string):VoiceCallState|null{
  const text=utterance.trim();let next={...state,turn:state.turn+1,updatedAt:new Date().toISOString(),emptyTurns:0,confirmed:false};
- if(!state.zip){const zip=text.match(/\b\d{5}\b/)?.[0];if(!zip)return null;next.zip=zip;return next;}
- if(!state.city){const name=text.replace(/^(?:city is|it's|it is|i'm in|in)\s+/i,"").trim();if(!/^[a-z][a-z .'-]{1,60}$/i.test(name)||/^(yes|no|correct|skip)$/i.test(name))return null;next.city=name;return next;}
- if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.address){if(!/\d/.test(text)||text.length<5)return null;next.address=text.slice(0,160);return next;}
+ if(!state.zip||!state.city||((state.sameDayRequested||state.existingAppointmentRequested)&&!state.address)){
+   const location=captureSpokenLocation({...state,contactReviewPending:true},text);
+   if(location)return {...location.state,contactReviewPending:state.contactReviewPending};
+   return null;
+ }
  if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.requestedWindow&&!state.preferredTimeText){const time=preferredVoiceTime(text);if(!time)return null;next.preferredTimeText=time.preference||undefined;next.requestedWindow=time.window;return next;}
  if(!state.callbackConfirmed && !state.callbackDifferent){
   if(/^(?:yes|yeah|yep|correct|that's right|that is right|same number|yes,? (?:that is|that's) (?:right|correct)|yes,? same number)[.! ]*$/i.test(text)){next.callbackConfirmed=true;return next;}

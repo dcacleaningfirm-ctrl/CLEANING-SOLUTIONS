@@ -20,7 +20,9 @@ export interface VoiceCallState {
   customerName: string | null;
   service: VoiceService | null;
   promotionCode: string | null;
-  requestedFiveRoomOffer?: "FIVESTEAM" | "FIVEDRY229" | null;
+  requestedFiveRoomOffer?: "FIVESTEAM" | "FIVEDRY229" | "FIVEDEEP" | "FIVEPET" | null;
+  carpetAdvice?: import("./voice-carpet-advice.ts").CarpetAdviceState;
+  carpetTreatmentRequested?: import("./voice-carpet-advice.ts").CarpetAdviceChoice;
   unverifiedDryerBundle?: boolean;
   carpetAreas: number | null;
   dryerPlacement?: "standalone"|"addon";
@@ -46,6 +48,7 @@ export interface VoiceCallState {
   petTreatment: boolean | null;
   zip: string | null;
   address: string | null;
+  streetAddressCaptured?: boolean;
   requestedDate: string | null;
   requestedWindow: ArrivalWindow | null;
   preferredTimeText?: string;
@@ -364,7 +367,7 @@ function voicePromotion(code: unknown): Promotion | null {
   return code === "DRYER175" ? DRYER_PROMOTION : promotionByCode(code);
 }
 function needsFixedScope(state: VoiceCallState): boolean {
-  return state.service === "duct" || state.service === "dryer" || state.promotionCode === "FIVEDRY229";
+  return state.service === "duct" || state.service === "dryer" || state.promotionCode === "FIVEDRY229" || state.promotionCode==="FIVEDEEP" || state.promotionCode==="FIVEPET";
 }
 function affirmative(utterance:string): boolean { return finalVoiceConfirmation(utterance)||/^(?:one standard accessible system|one standard accessible vent)[.! ]*$/i.test(utterance.trim()); }
 export function finalVoiceConfirmation(utterance:string):boolean{
@@ -414,7 +417,7 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   const zip = clean(patch.zip, 10).match(/\d{5}/)?.[0];
   if (zip) next.zip = zip;
   const address = clean(patch.address, 240);
-  if (address) next.address = address;
+  if (address) {if(address!==state.address) next.streetAddressCaptured=false;next.address = address;}
   const date = validDate(patch.requestedDate);
   if (date) next.requestedDate = date;
   if (["morning", "afternoon", "late_afternoon"].includes(String(patch.requestedWindow))) {
@@ -491,7 +494,7 @@ export function defaultPromotionFor(service: VoiceService | null): Promotion | n
 
 export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
   if (state.service==="dryer" && state.dryerPlacement==="addon")return null;
-  if (state.pendingDryerClarification || state.awaitingCartItem || state.masterSizePending || state.quoteOnly || quoteOnlyService(state.service) || state.cartReviewPending || state.cartUncertain || state.callbackDifferent || state.contactReviewPending) return null;
+  if (state.carpetAdvice || state.pendingDryerClarification || state.awaitingCartItem || state.masterSizePending || state.quoteOnly || quoteOnlyService(state.service) || state.cartReviewPending || state.cartUncertain || state.callbackDifferent || state.contactReviewPending) return null;
   const cart=state.cartServices;
   if(cart && (cart.length===0 || (cart.length===1 && cart[0]!==state.service)))return null;
   if(cart && cart.length>1 && !(cart.length===2 && cart.includes("dryer") && ((cart.includes("carpet") && state.promotionCode==="FIVEDRY229" && Boolean(state.carpetAreas && state.carpetAreas<=5))||(cart.includes("duct") && state.promotionCode==="DUCTDRY525"))))return null;
@@ -510,6 +513,7 @@ export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
       amountCents: serviceCents
     }
   ];
+  if (["FIVEDEEP","FIVEPET"].includes(promotion.code) && (state.service!=="carpet" || !state.carpetAreas || state.carpetAreas>5 || state.cartServices&&state.cartServices.length!==1 || state.petTreatment))return null;
   if (state.petTreatment && (state.service==="carpet" || state.service==="upholstery")) {
     items.push({
       kind: "addon",
@@ -554,6 +558,7 @@ export function nextVoiceQuestion(state: VoiceCallState): string | null {
     return "Do you need pet enzyme treatment or odor removal added?";
   }
   if (state.service==="duct" && !state.promotionCode) return "Would you like complete air duct cleaning with sanitizer for 349 dollars, or complete air ducts with dryer vent and sanitizer for 525 dollars? Please say air ducts with sanitizer or air ducts with dryer vent.";
+  if(["FIVEDEEP","FIVEPET"].includes(state.promotionCode||"")&&!state.fixedScopeConfirmed)return "Is this one residential address with no more than five standard carpeted areas, counting a large master as two, and no severe contamination or specialty restoration required? Please say yes or no.";
   if (needsFixedScope(state) && !state.fixedScopeConfirmed) return state.service==="duct"
     ? "Is this one residential HVAC system with safely accessible components" + (state.promotionCode==="DUCTDRY525" ? " and one standard safely accessible dryer vent" : "") + ", with no repair, mold treatment or unusual access required? Please say yes or no."
     : "Is this one standard safely accessible dryer vent"+(state.promotionCode==="FIVEDRY229"?" and no more than five standard carpeted areas, counting a large master bedroom as two areas":"")+", with no repair, parts or unusual access required? Please say yes or no.";

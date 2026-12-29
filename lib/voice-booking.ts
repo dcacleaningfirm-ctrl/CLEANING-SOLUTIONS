@@ -34,7 +34,7 @@ const ACTIVE_STATUSES = ["scheduled", "en_route", "in_progress"];
 
 function durationFor(state: VoiceCallState): number {
   if (state.promotionCode==="DUCTDRY525") return 240;
-  if (state.promotionCode==="FIVEDRY229") return 180;
+  if (["FIVEDRY229","FIVEDEEP","FIVEPET"].includes(state.promotionCode||"")) return 180; // same 180-minute planning hold as web FIVE* checkout
   if (state.service === "duct") return 180;
   if (state.service === "move") return 240;
   return 120;

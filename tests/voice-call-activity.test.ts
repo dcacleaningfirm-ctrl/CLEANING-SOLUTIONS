@@ -40,6 +40,8 @@ test("parent signed status parser accepts carrier evidence only; never infers so
   assert.deepEqual(dialActivity(new URLSearchParams({...base,DialCallStatus:"no-answer"}),2,"james"),{callSid:sid,caller:base.From,route:"james",dialStatus:"no-answer",dialStage:2});
   const details=activityDetails({customerName:"Caller",service:"duct",zip:"30297",address:"Private address",promotionCode:"DUCT349",callSid:sid,callerPhone:base.From} as any);
   assert.deepEqual(details,{customerName:"Caller",service:"duct",zip:"30297",promotionCode:"DUCT349"});
+  const explicit=activityDetails({customerName:"Test Caller",service:"duct",zip:"30297",address:"123 Example Drive",streetAddressCaptured:true,callSid:sid,callerPhone:base.From} as any);
+  assert.equal(explicit.address,"123 Example Drive");
 });
 test("status endpoint rejects bad signatures, other projects and child/outbound calls",async()=>{
   const {default:handler}=await import("../netlify/functions/voice-status.mts");

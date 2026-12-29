@@ -1354,6 +1354,7 @@
           if(details.service)pieces.push("Service: "+details.service);
           if(details.promotionCode)pieces.push("Offer: "+details.promotionCode);
           if(details.city)pieces.push("Service city (caller reported): "+details.city);
+          if(details.address)pieces.push("Street address (caller reported): "+details.address);
           if(details.zip)pieces.push("ZIP: "+details.zip);
           if(details.callbackConfirmed)pieces.push("Caller confirmed callback number");
           if(details.callbackPhone)pieces.push("Alternate callback (unverified): "+details.callbackPhone);
