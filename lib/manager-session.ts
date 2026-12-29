@@ -154,6 +154,7 @@ export const PERMISSIONS = {
   // Opt-in, manually filed business Google Voice messages. Strictly owner or
   // explicit Admin role; not general contacts, Gmail, or the lead queue.
   businessMessages: "business_messages",
+  officeTasks: "office_tasks",
   // Promotions and campaign material.
   marketing: "marketing",
   // The Customer Marketing Center: segmenting the customer database by what
@@ -195,6 +196,7 @@ export const TECHNICIAN_PERMISSIONS: Permission[] = ["jobs", "schedule", "routin
 export const ADMIN_PERMISSIONS: Permission[] = [
   ...TECHNICIAN_PERMISSIONS,
   "dashboard",
+  "office_tasks",
   "book",
   "charges",
   "crew"
@@ -208,6 +210,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
 // the owner.
 export const MANAGEMENT_SPECIALIST_PERMISSIONS: Permission[] = [
   "dashboard",
+  "office_tasks",
   "reports",
   "book",
   "schedule",
@@ -274,6 +277,7 @@ export function canManageCrew(role: string | undefined): boolean {
 // standing between a role and the data behind it.
 export const NAV_SECTIONS: { view: string; label: string; permission: Permission }[] = [
   { view: "dashboard", label: "Dashboard", permission: "dashboard" },
+  { view: "office-tasks", label: "Office Tasks", permission: "office_tasks" },
   { view: "book", label: "Book", permission: "book" },
   { view: "leads", label: "Leads", permission: "leads" },
   { view: "messages", label: "Messages", permission: "business_messages" },

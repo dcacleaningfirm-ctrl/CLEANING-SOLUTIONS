@@ -7,12 +7,13 @@
  *
  * Bump VERSION to push a new shell to every installed phone.
  */
-var VERSION = "dca-manager-v44-clean-inbox";
+var VERSION = "dca-manager-v46-office-tasks-signed-acquisition";
 var SHELL = [
   "/manager/",
   "/manager/manager.css",
   "/manager/manager.js",
   "/manager/office-messages.js",
+  "/manager/office-tasks.js",
   "/manager/invoices.js",
   "/manager/commercial.js",
   "/manager/maps.js",
@@ -42,6 +43,7 @@ var SHELL = [
 var APP_CODE = [
   "/manager/manager.js",
   "/manager/office-messages.js",
+  "/manager/office-tasks.js",
   "/manager/invoices.js",
   "/manager/commercial.js",
   "/manager/maps.js",

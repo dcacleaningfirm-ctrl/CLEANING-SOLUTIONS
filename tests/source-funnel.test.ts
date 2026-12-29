@@ -30,13 +30,13 @@ test("source evidence accepts only fixed labels, hashed keys, and browser intent
   assert.equal(isPrimaryFunnelSite({site:{id:"secondary"}}),false);
 });
 
-async function browser(url:string,storage=new Map<string,string>(),navigator={},trusted=true){
+async function browser(url:string,storage=new Map<string,string>(),navigator={},trusted=true,referrer=""){
   const posted:any[]=[];
   const clicks:any[]=[];
   const sandbox:any = {
     location:new URL(url), URL, URLSearchParams, TextEncoder, crypto:webcrypto,
     navigator, sessionStorage:{getItem:(k:string)=>storage.get(k)||null,setItem:(k:string,v:string)=>storage.set(k,v)},
-    document:{head:{appendChild(){}},createElement(){return{}},getElementsByTagName(){return[{parentNode:{insertBefore(){}}}]},querySelector(){return null},addEventListener(event:string,fn:any){if(event==="click")clicks.push(fn);}},
+    document:{referrer,head:{appendChild(){}},createElement(){return{}},getElementsByTagName(){return[{parentNode:{insertBefore(){}}}]},querySelector(){return null},addEventListener(event:string,fn:any){if(event==="click")clicks.push(fn);}},
     fetch:async (path:string,options:any)=>{assert.equal(path,"/api/source-funnel-event");assert.equal(options.credentials,"omit");assert.equal(options.referrerPolicy,"no-referrer");posted.push(JSON.parse(options.body));return {ok:true};}
   };
   sandbox.window=sandbox;
@@ -61,6 +61,13 @@ test("browser tags produce deduped intent/arrivals, preserving source without ra
   assert.deepEqual((await browser(domain+"/?utm_source=facebook&utm_medium=paid_social")).map(x=>x.kind),["paid_arrival","phone_tap"]);
   assert.deepEqual((await browser(domain+"/contact?utm_source=square&utm_medium=referral&utm_campaign=square_legacy_commercial")).map(x=>[x.kind,x.source]), [["phone_tap","Square turnover referral"]]);
   assert.equal(publicEvent({...paid,source:"Square turnover referral"}),null);
+  assert.deepEqual((await browser(domain+"/?utm_source=chatgpt.com")).map(x=>[x.kind,x.source]),[["phone_tap","ChatGPT referral"]]);
+  const refStorage=new Map<string,string>();
+  assert.deepEqual((await browser(domain+"/air-duct-cleaning",refStorage,{},true,"https://chatgpt.com/c/private-path")).map(x=>[x.kind,x.source]),[["phone_tap","ChatGPT referral"]]);
+  assert.equal(JSON.parse(refStorage.get("dca-marketing-attribution")!).utm_source,"chatgpt");
+  assert.doesNotMatch(JSON.stringify([...refStorage.values()]),/private-path/);
+  assert.deepEqual((await browser(domain+"/",new Map(),{},true,"https://chatgpt.com.attacker.example/c/private-path")).map(x=>[x.kind,x.source]),[["phone_tap","Other or untagged website"]]);
+  assert.equal(publicEvent({...paid,source:"ChatGPT referral"}),null);
   assert.deepEqual(await browser(url,new Map(),{globalPrivacyControl:true}),[]);
   assert.deepEqual(await browser(url,new Map(),{doNotTrack:"1"}),[]);
   assert.deepEqual(await browser("https://secondary.netlify.app/?gclid=private-synthetic-id"),[]);

@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>DCA Pro Manager</title>
   <link rel="icon" href="/logo.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/manager/manager.css?v=22" />
+  <link rel="stylesheet" href="/manager/manager.css?v=23" />
   <link rel="manifest" href="/manager/manifest.webmanifest" />
   <meta name="theme-color" content="#0e1116" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -51,6 +51,7 @@
       </div>
       <nav class="tabs" id="tabs">
         <button class="tab active" data-view="dashboard">Dashboard</button>
+        <button class="tab" data-view="office-tasks" hidden>Office Tasks</button>
         <button class="tab" data-view="book">Book</button>
         <button class="tab" data-view="leads">Leads</button>
         <button class="tab" data-view="messages" hidden>Messages</button>
@@ -71,6 +72,7 @@
 
     <main class="content">
       <section id="view-dashboard" class="view active"></section>
+      <section id="view-office-tasks" class="view"></section>
       <section id="view-book" class="view"></section>
       <section id="view-leads" class="view"></section>
       <section id="view-messages" class="view"></section>
@@ -114,8 +116,9 @@
   <script src="/manager/commercial.js?v=3" defer></script>
   <script src="/manager/invoices.js?v=1" defer></script>
   <script src="/manager/office-messages.js?v=3" defer></script>
-  <script src="/manager/manager.js?v=39" defer></script>
-  <script src="/manager/source-performance.js?v=6" defer></script>
+  <script src="/manager/office-tasks.js?v=1" defer></script>
+  <script src="/manager/manager.js?v=41" defer></script>
+  <script src="/manager/source-performance.js?v=7" defer></script>
   <script src="/manager/customer-delete.js?v=1" defer></script>
   <script src="/manager/owner-cleanup.js?v=5" defer></script>
   <script src="/manager/funnel-health.js?v=2" defer></script>

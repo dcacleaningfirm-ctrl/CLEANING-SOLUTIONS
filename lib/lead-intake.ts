@@ -34,6 +34,7 @@ import { sendEmail } from "./notify.js";
 import { notifications as emailNotifications } from "../db/schema.js";
 import { pilotQuote } from "../assets/grow-pilot-offers.mjs";
 import { specificLeadSource } from "./lead-source.js";
+import { acquisitionLabel } from "./lead-acquisition.js";
 import { sendOfficeBookingEmail } from "./office-booking-email.js";
 
 // --- Vocabulary -----------------------------------------------------------
@@ -602,6 +603,7 @@ export async function ingestLead(draft: DraftLead): Promise<IngestResult> {
   }
 
   const submittedAt = draft.submittedAt || new Date();
+  const acquisition = acquisitionLabel({...draft,source}) || leadSourceLabel(source);
 
   // --- The household ------------------------------------------------------
   let customer = await findExistingCustomer({ phone, email });
@@ -619,7 +621,7 @@ export async function ingestLead(draft: DraftLead): Promise<IngestResult> {
       ["city", draft.city || null],
       ["state", draft.state || null],
       ["zip", draft.zip || null],
-      ["leadSource", leadSourceLabel(source)],
+      ["leadSource", acquisition],
       ["service", draft.service || null]
     ];
     for (const [field, value] of fillable) {
@@ -646,9 +648,9 @@ export async function ingestLead(draft: DraftLead): Promise<IngestResult> {
         city: draft.city || null,
         state: draft.state || null,
         zip: draft.zip || null,
-        leadSource: leadSourceLabel(source),
+        leadSource: acquisition,
         service: draft.service || null,
-        notes: `Created automatically from a ${leadSourceLabel(source)} request`,
+        notes: `Created automatically from a ${acquisition} request`,
         // Marked for the Clover customer directory but deliberately not synced
         // from here: intake never waits on, or calls, a payment provider. The
         // office syncs it from the Customers tab, or the first booking does.

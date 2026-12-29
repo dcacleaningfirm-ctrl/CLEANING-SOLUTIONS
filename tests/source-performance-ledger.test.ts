@@ -42,6 +42,8 @@ insert into payments values
 (7,5,5,'clover_invoice','attempt:unknown',10000,'unknown','unknown',now());
     `);
     await pg.exec(readFileSync(new URL("../netlify/database/migrations/20261227195742_source_funnel_events/migration.sql",import.meta.url),"utf8"));
+    await pg.exec(readFileSync(new URL("../netlify/database/migrations/20261229020935_voice_call_activity/migration.sql",import.meta.url),"utf8"));
+    await pg.exec(readFileSync(new URL("../netlify/database/migrations/20261229164959_signed_call_acquisition/migration.sql",import.meta.url),"utf8"));
     (globalThis as any).__scorecard=drizzle({client:pg});
     registerHooks({
       resolve(specifier,context,next){return next(specifier.startsWith(".")&&specifier.endsWith(".js")&&/\/(netlify\/functions|lib|db)\//.test(context.parentURL||"")?specifier.slice(0,-3)+".ts":specifier,context)},
@@ -126,11 +128,36 @@ insert into payments values
     assert.ok(!testData.campaigns.some((x:any)=>x.key==="test-campaign"||x.key==="Facebook Lead Ads"));
     assert.equal(testData.campaigns.find((x:any)=>x.key==="Ordinary cleaning").leads,1);
     assert.equal((await pg.query("select count(*)::int as n from leads where id between 12 and 16")).rows[0].n,5);
+    // ChatGPT caller and web evidence converge to a single source. A signed
+    // call linked to an existing job is counted without a newly invented lead.
+    await pg.exec(`
+      insert into jobs values (8,8,'phone','scheduled',62300,now(),null),(9,9,'phone','completed',5000,now(),now());
+      insert into payments values(10,9,9,'clover','ChatGptConfirmed',5000,'paid','Staff card payment verified through Clover. Reference CGPT',now());
+      insert into voice_call_activity(call_sid,caller,review_status,linked_job_id,acquisition_source,acquisition_evidence_kind,acquisition_evidence_ref) values
+        ('CA'||repeat('f',32),'+14045550123','reviewed',8,'chatgpt','caller_stated','caller stated ChatGPT'),
+        ('CA'||repeat('e',32),'+14045550124','reviewed',9,'chatgpt','caller_stated','caller stated ChatGPT'),
+        ('CA'||repeat('d',32),'+14045550123','unreviewed',null,null,null,null);
+      insert into leads values
+        (17,null,'website','chatgpt-form','{"utm_source":"chatgpt.com"}',null,null,now(),'Website request',null,null),
+        (18,null,'website','chatgpt-deposit','{"attribution":{"utm_source":"chatgpt"}}',null,null,now(),'Website request two',null,null),
+        (19,9,'phone','CA'||repeat('e',32),'{"channel":"voice","automatedAssistant":true,"callSid":"CA${'e'.repeat(32)}","callerReportedSource":"ChatGPT"}',null,null,now(),'Voice request',null,null),
+        (20,null,'phone','CA'||repeat('b',32),'{"channel":"voice","automatedAssistant":true,"callSid":"CA${'b'.repeat(32)}","callerReportedSource":"ChatGPT"}',null,null,now(),'AI voice request',null,null),
+        (21,null,'phone','other','{"callerReportedSource":"ChatGPT"}',null,null,now(),'Unverified transport',null,null);
+    `);
+    const cgResponse=await handler(new Request("https://example.test/api/source-performance"),{} as any);
+    assert.equal(cgResponse.status,200);
+    const cg=await cgResponse.json();
+    const chatgpt=cg.weekly.find((x:any)=>x.key==="ChatGPT");
+    assert.equal(chatgpt.requests,5);assert.equal(chatgpt.bookings,2);assert.equal(chatgpt.deposits,1);assert.equal(chatgpt.completedPaid,1);assert.equal(chatgpt.confirmedCapturePaid,1);
+    assert.equal(cg.sources.find((x:any)=>x.key==="ChatGPT").leads,5);
+    assert.equal(cg.sources.find((x:any)=>x.key==="ChatGPT").bookings,2);
+    assert.equal(cg.sources.find((x:any)=>x.key==="ChatGPT").revenueCents,5000);
+    assert.equal((await pg.query("select count(*)::int n from leads where job_id=8")).rows[0].n,0);
     await pg.exec("drop table source_funnel_events");
     const legacy=await handler(new Request("https://example.test/api/source-performance"),{} as any);
     assert.equal(legacy.status,200);
     const legacyData=await legacy.json();
     assert.deepEqual(legacyData.funnelEvidence,{available:false,weekly:[]});
-    assert.equal(sum(legacyData.weekly,"completedPaid"),2);
+    assert.equal(sum(legacyData.weekly,"completedPaid"),3);
   } finally { await pg.close(); }
 });

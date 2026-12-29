@@ -51,9 +51,11 @@
 
     if (!Object.keys(current).length && document.referrer) {
       try {
-        var host = new URL(document.referrer).hostname;
+        var host = new URL(document.referrer).hostname.toLowerCase();
         if (host === "citylocalpro.com" || host === "www.citylocalpro.com") {
           current = { utm_source: "citylocal", utm_medium: "referral", utm_campaign: "business_listing" };
+        } else if (["chatgpt.com", "www.chatgpt.com", "chat.openai.com"].indexOf(host) >= 0) {
+          current = { utm_source: "chatgpt", utm_medium: "referral", utm_campaign: "chatgpt_referral" };
         }
       } catch (error) {}
     }
@@ -167,6 +169,7 @@
       return { source: campaign === "bbb" ? "Google Ads — BBB tagged" : "Google Ads — other or unspecified", paid: true, id: googleClick };
     }
     if (meta && (paid || / ads$/.test(source))) return { source: "Meta Ads — paid tagged", paid: true, id: metaClick };
+    if (/^(?:chatgpt|chatgpt\.com|chat gpt|chat\.openai\.com|www\.chatgpt\.com)$/.test(source)) return { source: "ChatGPT referral", paid: false, id: "" };
     if (paid) return { source: "Other paid tagged", paid: true, id: "" };
     if (google && medium === "organic") return { source: "Google organic tagged", paid: false, id: "" };
     if (meta || metaClick) return { source: "Meta referral tagged (paid unconfirmed)", paid: false, id: metaClick };
@@ -221,10 +224,12 @@
     try {
       var params = new URLSearchParams(location.search);
       var explicitlyTagged = ["utm_source", "utm_medium", "utm_campaign", "gclid", "gbraid", "wbraid", "fbclid"].some(function (k) { return params.has(k); });
+      var referralOnly = !explicitlyTagged && attribution.utm_source === "chatgpt";
+      if (referralOnly) { params.set("utm_source", "chatgpt"); params.set("utm_medium", "referral"); }
       var direct = funnelClassify(params);
       var saved = null;
       try { saved = JSON.parse(sessionStorage.getItem(FUNNEL_SCOPE) || "null"); } catch (error) {}
-      if (!explicitlyTagged && saved && /^[a-f0-9]{64}$/.test(saved.key || "") && typeof saved.source === "string") {
+      if (!explicitlyTagged && !referralOnly && saved && /^[a-f0-9]{64}$/.test(saved.key || "") && typeof saved.source === "string") {
         // Subsequent untagged navigation retains acquisition evidence for tap
         // intent, without counting another arrival for the same visit.
         funnelScope = Promise.resolve(saved);

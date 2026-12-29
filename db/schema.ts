@@ -933,5 +933,36 @@ export const voiceCallActivity = pgTable("voice_call_activity", {
   reviewStatus: text("review_status").notNull().default("unreviewed"),
   reviewNote: text("review_note"),
   reviewedBy: integer("reviewed_by"),
-  reviewedAt: timestamp("reviewed_at", {withTimezone:true})
-}, table=>[index("voice_call_activity_time_idx").on(table.receivedAt,table.callSid)]);
+  reviewedAt: timestamp("reviewed_at", {withTimezone:true}),
+  // A signed provider arrival can be associated with one confirmed existing
+  // booking after office identity/source review. No lead or job is invented.
+  linkedJobId: integer("linked_job_id").references(()=>jobs.id,{onDelete:"set null"}),
+  acquisitionSource: text("acquisition_source"),
+  acquisitionEvidenceKind: text("acquisition_evidence_kind"),
+  acquisitionEvidenceRef: text("acquisition_evidence_ref")
+}, table=>[index("voice_call_activity_time_idx").on(table.receivedAt,table.callSid),uniqueIndex("voice_call_activity_linked_job_unique").on(table.linkedJobId)]);
+
+// An independent office checklist, not a source of truth for jobs or leads.
+// The primary account is deliberately bound to a specific employee ID, not
+// inferred from every account with the shared Owner/Super Admin role.
+export const officeTaskControl = pgTable("office_task_control", {
+  singleton: integer().primaryKey(),
+  primaryOwnerId: integer("primary_owner_id").notNull().references(() => employees.id)
+});
+
+export const officeTasks = pgTable("office_tasks", {
+  id: serial().primaryKey(),
+  sourceKey: text("source_key").notNull().unique(),
+  title: text().notNull(),
+  details: text().notNull().default(""),
+  assigneeId: integer("assignee_id").notNull().references(() => employees.id),
+  ownerOnly: boolean("owner_only").notNull().default(false),
+  status: text().notNull().default("pending"),
+  priority: text().notNull().default("normal"),
+  dueDate: text("due_date"),
+  history: jsonb().notNull().default([]),
+  version: integer().notNull().default(1),
+  createdBy: integer("created_by").notNull().references(() => employees.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
+}, (table) => [index("office_tasks_assignee_status_idx").on(table.assigneeId, table.status)]);

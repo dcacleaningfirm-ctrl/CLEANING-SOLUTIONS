@@ -163,7 +163,7 @@ export function applyContactReview(state:VoiceCallState,utterance:string):VoiceC
  }
  if(!state.sourceAsked){
   next.sourceAsked=true;
-  const options:[RegExp,string][]=[[/\bgoogle maps\b/i,"Google Maps"],[/\bgoogle\b/i,"Google"],[/\bfacebook\b/i,"Facebook"],[/\binstagram\b/i,"Instagram"],[/\b(?:bbb|better business bureau)\b/i,"BBB"],[/\b(?:friend|family|referral|recommend)\b/i,"Referral"],[/\bchatgpt\b/i,"ChatGPT"],[/\bwebsite\b/i,"Website"],[/\b(?:leadlove|ceohero)\b/i,"LeadLove / CEOHero"],[/\bnextdoor\b/i,"Nextdoor"],[/\b(?:repeat customer|previous customer|used you before)\b/i,"Returning customer"]];
+  const options:[RegExp,string][]=[[/\bgoogle maps\b/i,"Google Maps"],[/\bgoogle\b/i,"Google"],[/\bfacebook\b/i,"Facebook"],[/\binstagram\b/i,"Instagram"],[/\b(?:bbb|better business bureau)\b/i,"BBB"],[/\b(?:chat[ -]?g[ .-]?p[ .-]?t|chat gpt)\b/i,"ChatGPT"],[/\b(?:friend|family|referral|recommend)\b/i,"Referral"],[/\bwebsite\b/i,"Website"],[/\b(?:leadlove|ceohero)\b/i,"LeadLove / CEOHero"],[/\bnextdoor\b/i,"Nextdoor"],[/\b(?:repeat customer|previous customer|used you before)\b/i,"Returning customer"]];
   const matched=options.find(([pattern])=>pattern.test(text));
   if(matched)next.reportedSource=matched[1];
   else if(!/^(?:skip|no|don't know|unknown|not sure|prefer not to say)[.! ]*$/i.test(text))next.reportedSource="Other (caller reported)";

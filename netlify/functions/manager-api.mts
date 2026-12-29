@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import {callReviewStatuses} from "../../lib/voice-call-activity.js";
+import { acquisitionLabelSql, chatgptReferralSql, reviewedCallSourceSql } from "../../lib/lead-acquisition.js";
+import { linkReviewedSignedCall } from "../../lib/signed-call-review.js";
 import { storeOfficeCall } from "../../lib/google-voice-call-store.js";
 import { GV_CALL_FORM, GV_CALL_PREFIX, GV_SOURCES, isOfficeCall, matchesOfficeCustomer, officePhone, readOfficeCall, readOfficeCallSource } from "../../lib/google-voice-call.js";
 import { alertJobAssignment, queueOfficeRecordedPaymentAlert, queueOwnerActivity } from "../../lib/owner-push.js";
@@ -3618,6 +3620,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       const to=(url.searchParams.get("to")||"").trim();
       if(/^\d{4}-\d{2}-\d{2}$/.test(from)) conditions.push(sql`${voiceCallActivity.receivedAt} >= (${from}::date::timestamp at time zone 'America/New_York')`);
       if(/^\d{4}-\d{2}-\d{2}$/.test(to)) conditions.push(sql`${voiceCallActivity.receivedAt} < ((${to}::date+1)::timestamp at time zone 'America/New_York')`);
+      if(url.searchParams.get("source")==="chatgpt") conditions.push(sql`(${reviewedCallSourceSql})='ChatGPT' or (${voiceCallActivity.acquisitionSource} is null and ${voiceCallActivity.details}->>'reportedSource'='ChatGPT')`);
       const callView=(url.searchParams.get("view")||"").trim();
       const callPage=Math.max(1,Math.min(10000,Math.floor(Number(url.searchParams.get("page")))||1));
       const callBase=conditions.length?and(...conditions):undefined;
@@ -3633,8 +3636,10 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         carrierStatus:voiceCallActivity.carrierStatus,durationSeconds:voiceCallActivity.durationSeconds,
         route:voiceCallActivity.route,dialStatus:voiceCallActivity.dialStatus,details:voiceCallActivity.details,
         reviewStatus:voiceCallActivity.reviewStatus,reviewNote:voiceCallActivity.reviewNote,
-        leadId:sql<number|null>`(select l.id from leads l where l.source='phone' and lower(l.source_ref)=lower(${voiceCallActivity.callSid}) order by l.id limit 1)`,
-        jobId:sql<number|null>`(select l.job_id from leads l where l.source='phone' and lower(l.source_ref)=lower(${voiceCallActivity.callSid}) order by l.id limit 1)`
+        acquisition:reviewedCallSourceSql,
+        acquisitionSource:voiceCallActivity.acquisitionSource,acquisitionEvidenceKind:voiceCallActivity.acquisitionEvidenceKind,acquisitionEvidenceRef:voiceCallActivity.acquisitionEvidenceRef,
+        leadId:sql<number|null>`(select l.id from leads l where l.source='phone' and lower(l.source_ref)=lower(${voiceCallActivity.callSid}) or (l.source in ('phone','manual') and l.job_id=${voiceCallActivity.linkedJobId}) order by l.id limit 1)`,
+        jobId:sql<number|null>`coalesce(${voiceCallActivity.linkedJobId},(select l.job_id from leads l where l.source='phone' and lower(l.source_ref)=lower(${voiceCallActivity.callSid}) or (l.source in ('phone','manual') and l.job_id=${voiceCallActivity.linkedJobId}) order by l.id limit 1))`
       }).from(voiceCallActivity).where(conditions.length?and(...conditions):undefined)
         .orderBy(desc(voiceCallActivity.receivedAt),desc(voiceCallActivity.callSid)).limit(100).offset((callPage-1)*100);
       return json({calls:rows,limit:100,page:callPage,viewCounts:callCounts,matchingTotal:callView==="active"||callView==="history"||callView==="test"?callCounts[callView]:Object.values(callCounts).reduce((a,b)=>a+b,0)});
@@ -3653,6 +3658,17 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         reviewedBy:account.id,reviewedAt:new Date()
       }).where(eq(voiceCallActivity.callSid,sid)).returning({callSid:voiceCallActivity.callSid});
       return updated?json({ok:true}):json({error:"Call activity not found."},{status:404});
+    }
+
+    // A separate explicit link operation, never triggered by signing or reviewing
+    // ordinary carrier status. No customer, appointment, charge or message is created.
+    const signedLinkMatch=path.match(/^call-activity\/(CA[a-f0-9]{32})\/link$/i);
+    if(signedLinkMatch && method==="POST") {
+      if (!allows("leads") || !allows("book") || !allows("customers")) return denied("linking an existing booking to a confirmed call");
+      const body=(await req.json().catch(()=>({}))) as Record<string,unknown>;
+      const sid="CA"+signedLinkMatch[1].slice(2).toLowerCase();
+      const result=await linkReviewedSignedCall(db,sid,body,account.id);
+      return result.error?json({error:result.error},{status:result.status || 409}):json(result);
     }
 
     if (path === "leads" && method === "GET") {
@@ -3679,6 +3695,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       const squareReferral = sql<boolean>`(${leads.source} = 'website' and
         lower(coalesce(nullif(${leads.raw}->'attribution'->>'utm_source',''), ${leads.raw}->>'utm_source')) = 'square')`;
       if (source === "square") base.push(squareReferral);
+      else if (source === "chatgpt") base.push(chatgptReferralSql);
       else if (source === "phone") base.push(sql`(${leads.source} = 'phone' or ${leads.formName} = 'manual-call' or ${leads.formName} = 'verified-google-voice-call')`);
       else if (source === "meta_lead_ads") base.push(sql`(${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads')`);
       else if (source === "customer_sms") base.push(sql`(${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms')`);
@@ -3779,6 +3796,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
           source: leads.source,
           sourceRef: leads.sourceRef,
           squareReferral,
+          acquisition: acquisitionLabelSql,
           googleVoiceSource: sql<string | null>`case when ${leads.sourceRef} like 'gv-office:%' then ${leads.raw}->'googleVoiceCall'->>'source' else null end`,
           status: leads.status,
           campaign: leads.campaign,
@@ -3857,7 +3875,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         matchingTotal: statusFilter ? byStatus[status] || 0 : total,
         leads: rows.map((row) => ({
           ...row,
-          sourceLabel: isOfficeCall(row.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === row.googleVoiceSource)?.[1] || "Unknown") : row.squareReferral ? "Square turnover website" : leadSourceLabel(row.source, row.sourceRef),
+          sourceLabel: row.acquisition === "ChatGPT" ? "ChatGPT" : isOfficeCall(row.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === row.googleVoiceSource)?.[1] || "Unknown") : row.acquisition || (row.squareReferral ? "Square turnover website" : leadSourceLabel(row.source, row.sourceRef)),
           statusLabel: leadStatusLabel(row.status),
           customerNotes: routingNotes(row),
           serviceAreaZone: serviceAreaZone(row),
@@ -4323,7 +4341,8 @@ async function loadLead(id: number) {
   const [lead] = await db
     .select({
       lead: leads,
-      assignedName: employees.name
+      assignedName: employees.name,
+      acquisition: acquisitionLabelSql
     })
     .from(leads)
     .leftJoin(employees, eq(leads.assignedTo, employees.id))
@@ -4367,9 +4386,9 @@ async function loadLead(id: number) {
       service: lead.lead.promotionCode === "GROW-DUCTS" && lead.lead.service === "Add-on treatments"
         ? lead.lead.promotionName || lead.lead.service : lead.lead.service,
       assignedName: lead.assignedName,
-      sourceLabel: isOfficeCall(lead.lead.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === (lead.lead.raw as any)?.googleVoiceCall?.source)?.[1] || "Unknown") :
+      sourceLabel: lead.acquisition==="ChatGPT" ? "ChatGPT" : isOfficeCall(lead.lead.sourceRef) ? "Google Voice · " + (GV_SOURCES.find(s => s[0] === (lead.lead.raw as any)?.googleVoiceCall?.source)?.[1] || "Unknown") :
         lead.lead.source === "website" && String((lead.lead.raw as any)?.attribution?.utm_source || (lead.lead.raw as any)?.utm_source || "").toLowerCase() === "square" ?
-          "Square turnover website" : leadSourceLabel(lead.lead.source, lead.lead.sourceRef),
+          "Square turnover website" : lead.acquisition || leadSourceLabel(lead.lead.source, lead.lead.sourceRef),
       statusLabel: leadStatusLabel(lead.lead.status),
       customerNotes: routingNotes(lead.lead),
       serviceAreaZone: serviceAreaZone(lead.lead),

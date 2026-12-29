@@ -119,6 +119,7 @@
   // that predates it.
   var NAV_SECTIONS = [
     { view: "dashboard", permission: "dashboard" },
+    { view: "office-tasks", permission: "office_tasks" },
     { view: "book", permission: "book" },
     { view: "leads", permission: "leads" },
     { view: "messages", permission: "business_messages" },
@@ -541,6 +542,7 @@
   // ---------- login ----------
   function showLogin() {
     if (window.DCAOfficeMessages) window.DCAOfficeMessages.clear();
+    if (window.DCAOfficeTasks) window.DCAOfficeTasks.signOut();
     document.getElementById("app").hidden = true;
     document.getElementById("login").hidden = false;
     // Nothing from the last session stays on screen behind the login card: the
@@ -642,6 +644,10 @@
     if (name !== "messages" && window.DCAOfficeMessages) window.DCAOfficeMessages.clear();
     if (name === "messages" && window.DCAOfficeMessages) {
       window.DCAOfficeMessages.render(hasPerm("business_messages") && Boolean(state.me && !state.me.mustChangePin), showLogin);
+    }
+    if (name !== "office-tasks" && window.DCAOfficeTasks) window.DCAOfficeTasks.clear();
+    if (name === "office-tasks" && window.DCAOfficeTasks) {
+      window.DCAOfficeTasks.render(hasPerm("office_tasks") && Boolean(state.me && !state.me.mustChangePin), showLogin);
     }
     if (name === "dashboard") renderDashboard();
     if (name === "book") renderBook();
@@ -1348,7 +1354,7 @@
     if(!box)return;
     var callRequest=++latestCallActivityRequest;
     var f=state.leadFilters;
-    var query=["q","from","to"].filter(function(k){return f[k];}).map(function(k){return k+"="+encodeURIComponent(f[k]);}).join("&");
+    var query=["q","from","to","source"].filter(function(k){return f[k] && (k!=="source" || f.source==="chatgpt");}).map(function(k){return k+"="+encodeURIComponent(f[k]);}).join("&");
     query+=(query?"&":"")+"view="+encodeURIComponent(f.view||"active")+"&page="+(state.callPage||1);
     api("call-activity"+(query?"?"+query:"")).then(function(data){
       if(request!==latestLeadListRequest||callRequest!==latestCallActivityRequest||!box.isConnected)return;
@@ -1359,7 +1365,7 @@
       var callCounts='<p class="hint">Calls: '+Number(counts.active||0)+' needs review · '+Number(counts.history||0)+' history · '+Number(counts.test||0)+' tests (matching search and dates)</p>';
       var callPages=pages>1?'<div class="lead-pagination"><button type="button" class="btn btn-ghost btn-sm" data-call-page="'+Math.max(1,page-1)+'"'+(page<=1?' disabled':'')+'>Previous</button><span>Page '+page+' of '+pages+'</span><button type="button" class="btn btn-ghost btn-sm" data-call-page="'+(page+1)+'"'+(page>=pages?' disabled':'')+'>Next</button></div>':"";
       box.innerHTML='<section class="card call-activity-card"><div class="row-between"><h2 class="section-title">Signed Twilio call activity</h2><span class="pill">'+rows.length+' shown</span></div>'+
-        callCounts+'<p class="hint">Carrier activity, not automatically a customer or a lead. Acquisition source unknown. Carrier completed does not prove a human answered. Scheduler details are unconfirmed. First captured time (not necessarily start time). History includes reviewed and non-inquiry calls; test calls stay separate.</p>'+
+        callCounts+'<p class="hint">Carrier activity, not automatically a customer or a lead. Source stays unknown unless caller or office evidence confirms it. Carrier completed does not prove a human answered. Scheduler details are unconfirmed. First captured time (not necessarily start time). History includes reviewed and non-inquiry calls; test calls stay separate.</p>'+
         (rows.length?'<div class="call-activity-grid">'+rows.map(function(row){
           var details=row.details||{}, pieces=[];
           if(details.customerName)pieces.push("Name: "+details.customerName);
@@ -1384,11 +1390,28 @@
             (pieces.length?'<p class="muted">Unconfirmed details: '+esc(pieces.join(" · "))+'</p>':'')+
             '<p><strong>'+esc(reviewNames[row.reviewStatus]||"Not reviewed")+esc(next)+'</strong></p>'+
             (row.reviewNote?'<p class="muted">'+esc(row.reviewNote)+'</p>':'')+
+            (row.acquisitionSource && row.reviewStatus==="reviewed"?'<p><strong>Acquisition: '+esc((googleVoiceSources().find(function(s){return s[0]===row.acquisitionSource;})||[row.acquisitionSource,row.acquisitionSource])[1])+'</strong><small> · office checked</small></p>':'')+
             '<div class="btn-row">'+(row.leadId?'<button type="button" class="btn btn-ghost btn-sm" data-lead="'+Number(row.leadId)+'">Open linked request #'+Number(row.leadId)+'</button>':'<span class="muted">No linked inquiry</span>')+
-            (row.jobId?'<span class="muted">Job #'+Number(row.jobId)+'</span>':'')+
+            (row.jobId?'<button type="button" class="btn btn-ghost btn-sm" data-call-job="'+Number(row.jobId)+'">Open job #'+Number(row.jobId)+'</button>':'')+
+            (hasPerm("leads")&&hasPerm("book")&&hasPerm("customers")&&["test","not_inquiry"].indexOf(row.reviewStatus)<0?'<button type="button" class="btn btn-ghost btn-sm" data-call-link="'+esc(row.callSid)+'">Link existing job / source</button>':'')+
             '<button type="button" class="btn btn-ghost btn-sm" data-call-review="'+esc(row.callSid)+'">Review call</button></div></article>';
         }).join("")+'</div>':'<p class="empty">No calls match this view. Google Voice calls outside Twilio must still be checked and logged manually.</p>')+callPages+'</section>';
       box.querySelectorAll("[data-call-page]").forEach(function(b){b.addEventListener("click",function(){state.callPage=Number(b.dataset.callPage);loadCallActivity(request);});});
+      box.querySelectorAll("[data-call-job]").forEach(function(button){button.addEventListener("click",function(){openJob(Number(button.dataset.callJob));});});
+      box.querySelectorAll("[data-call-link]").forEach(function(button){button.addEventListener("click",function(){
+        var row=rows.find(function(r){return r.callSid===button.dataset.callLink;});if(!row)return;
+        var inferred=row.acquisitionSource || ((row.details||{}).reportedSource==="ChatGPT"?"chatgpt":"phone");
+        openModal("Link verified call to existing job",'<p class="hint">Use only a genuine service inquiry. This updates this signed call’s acquisition evidence and references an existing appointment. It does not create a request, customer or appointment, send any message or charge anything.</p>'+
+          '<label class="field"><span>Existing customer name (independently verified)</span><input id="signed-call-name" maxlength="120" required /></label>'+
+          '<label class="field"><span>Existing job ID (required unless this call already has an existing linked request)</span><input id="signed-call-job" type="number" min="1" step="1" value="'+esc(row.jobId||"")+'" /></label>'+
+          '<label class="field"><span>Acquisition source</span><select id="signed-call-source">'+googleVoiceSources().map(function(p){return '<option value="'+esc(p[0])+'"'+(p[0]===inferred?' selected':'')+'>'+esc(p[1])+'</option>';}).join("")+'</select></label>'+
+          '<label class="field"><span>Source evidence</span><select id="signed-call-kind">'+[["","Unknown"],["caller_stated","Caller stated"],["campaign_record","Matching campaign record"],["referral_record","Documented referral"]].map(function(p){return '<option value="'+p[0]+'"'+(p[0]===row.acquisitionEvidenceKind?' selected':'')+'>'+esc(p[1])+'</option>';}).join("")+'</select></label>'+
+          '<label class="field"><span>Short evidence reference (no sensitive details)</span><input id="signed-call-ref" maxlength="240" value="'+esc(row.acquisitionEvidenceRef||"")+'" /></label>'+
+          '<label class="field"><span><input id="signed-call-inquiry" type="checkbox" /> This is a genuine acquisition inquiry, not a test, spam or a repeat follow-up.</span></label>'+
+          '<label class="field"><span><input id="signed-call-identity" type="checkbox" /> I independently confirmed the customer identity, original caller number and existing job/request.</span></label>',function(){
+            return api("call-activity/"+encodeURIComponent(row.callSid)+"/link",{method:"POST",body:{customerName:val("signed-call-name"),jobId:val("signed-call-job"),acquisitionSource:val("signed-call-source"),acquisitionEvidenceKind:val("signed-call-kind"),acquisitionEvidenceRef:val("signed-call-ref"),inquiryChecked:document.getElementById("signed-call-inquiry").checked,identityChecked:document.getElementById("signed-call-identity").checked}}).then(function(){loadLeadList();return "Call linked; acquisition evidence saved. No customer or booking created.";});
+          });
+      });});
       box.querySelectorAll("[data-call-review]").forEach(function(button){button.addEventListener("click",function(){
         var row=rows.find(function(r){return r.callSid===button.dataset.callReview;});if(!row)return;
         openModal("Review call activity",'<p class="hint">Review only; this does not create a request, customer, booking or payment.</p><label class="field"><span>Status</span><select id="call-review-status">'+Object.keys(reviewNames).map(function(key){return '<option value="'+esc(key)+'"'+(key===row.reviewStatus?" selected":"")+'>'+esc(reviewNames[key])+'</option>';}).join("")+'</select></label><label class="field"><span>Office note (optional)</span><textarea id="call-review-note" maxlength="500">'+esc(row.reviewNote||"")+'</textarea></label>',function(){
@@ -8327,6 +8350,7 @@
         // If the customers tab was already on screen from an earlier session,
         // its search card is still in the page and would keep whatever button
         // the last account was entitled to. Settle it against this one.
+        if (window.DCAOfficeTasks && hasPerm("office_tasks")) window.DCAOfficeTasks.refreshBadge();
         syncImportButton();
       })
       .catch(function () { showLogin(); });

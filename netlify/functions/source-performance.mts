@@ -1,9 +1,10 @@
 import type { Config, Context } from "@netlify/functions";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { employees, jobs, leads, payments } from "../../db/schema.js";
+import { employees, jobs, leads, payments, voiceCallActivity } from "../../db/schema.js";
 import { can, readSessionCookie } from "../../lib/manager-session.js";
 import { genuineLeadSql } from "../../lib/lead-test.js";
+import { acquisitionBaseLabelSql, verifiedGoogleVoiceRefSql, verifiedGoogleVoiceSourceSql, reviewedCallEvidenceSql, reviewedCallSourceSql } from "../../lib/lead-acquisition.js";
 
 const PERIOD_DAYS = 90;
 
@@ -32,23 +33,24 @@ export default async (req: Request, _context: Context) => {
   }
 
   const since = new Date(Date.now() - PERIOD_DAYS * 86400000);
-  const verifiedVoiceRef = sql`${leads.sourceRef} ~ '^gv-office:[a-f0-9]{64}$' and ${leads.raw}->'googleVoiceCall'->>'provider' = 'google_voice_manual'`;
-  const verifiedVoiceSource = sql<string>`case
-    when ${verifiedVoiceRef} and ${leads.raw}->'googleVoiceCall'->>'evidenceKind' in ('caller_stated','campaign_record','referral_record')
-      and nullif(trim(${leads.raw}->'googleVoiceCall'->>'evidenceRef'),'') is not null
-      and ${leads.raw}->'googleVoiceCall'->>'source' in ('google_business','bbb','google_ads','meta','citylocal','ceohero','goodzer','nextdoor','erik_marketing','chatgpt','website','customer_referral','square','other')
-      then ${leads.raw}->'googleVoiceCall'->>'source'
-    else 'Phone call — ad source unconfirmed' end`;
-  const sourceKey = sql<string>`case
-    when ${verifiedVoiceRef} then ${verifiedVoiceSource}
+  const verifiedVoiceRef = verifiedGoogleVoiceRefSql;
+  const verifiedVoiceSource = verifiedGoogleVoiceSourceSql;
+  const sourceKey = sql<string>`coalesce(confirmed_call_sources.confirmed_source,${acquisitionBaseLabelSql},case
     when ${leads.source} = 'erik_marketing' then 'Erik Marketing'
     when ${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads' then 'Facebook / Instagram Lead Ads'
     when ${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms' then 'Customer text reply'
-    when ${leads.source} = 'chatgpt'
-      or lower(${leads.raw}->'attribution'->>'utm_source') in ('chatgpt', 'chatgpt.com') then 'ChatGPT'
     when ${leads.source} = 'website' and lower(coalesce(nullif(${leads.raw}->'attribution'->>'utm_source',''), ${leads.raw}->>'utm_source')) = 'square' then 'square'
     when ${leads.source} = 'phone' then coalesce(nullif(${leads.raw}->'attribution'->>'utm_source', ''), 'Phone call — ad source unconfirmed')
-    else coalesce(nullif(${leads.raw}->'attribution'->>'utm_source', ''), nullif(${leads.source}, ''), 'unknown') end`;
+    else coalesce(nullif(${leads.raw}->'attribution'->>'utm_source', ''), nullif(${leads.source}, ''), 'unknown') end)`;
+  // Resolve at most one source per real lead before the revenue join. If two
+  // reviewed signed claims conflict, do not choose one by ordering or multiply
+  // cash/bookings. This uses a grouped CTE rather than nested per-row lookups.
+  const confirmedCallSources=sql`select ${leads.id} as lead_id,
+    case when count(distinct ${reviewedCallSourceSql})=1 then min(${reviewedCallSourceSql}) else 'unknown — conflicting attribution' end as confirmed_source
+    from leads join voice_call_activity on (
+      (${leads.source}='phone' and lower(${leads.sourceRef})=lower(${voiceCallActivity.callSid})) or
+      (${leads.source} in ('phone','manual') and ${leads.jobId} is not null and ${leads.jobId}=${voiceCallActivity.linkedJobId})
+    ) where (${reviewedCallEvidenceSql}) group by ${leads.id}`;
   const campaignKey = sql<string>`coalesce(nullif(${leads.raw}->'attribution'->>'utm_campaign', ''), nullif(${leads.campaign}, ''), nullif(${leads.promotionCode}, ''), 'unattributed')`;
   // Deduplicate receipts before joining attribution; multiple leads for a job
   // must never multiply the job's revenue. Conflicting job sources remain unknown.
@@ -63,12 +65,22 @@ export default async (req: Request, _context: Context) => {
     select distinct on (c.receipt_key) c.job_id,c.amount_cents,c.created_at,c.id,c.provider,c.note
     from candidate_receipts c join consistent_receipts k on k.receipt_key=c.receipt_key
     order by c.receipt_key,c.id`;
+  // A confirmed acquisition call linked to an existing booking is actual
+  // inquiry evidence even when the office never created a separate lead row.
+  // Do not invent a lead or duplicate one already assigned to this booking.
+  // One job can be assigned to at most one such signed call (unique index).
+  const standaloneCalls = sql`select null::integer as id, linked_job_id as job_id, call_sid as source_ref, 'phone' as source,
+      (received_at at time zone 'UTC') as submitted_at, ${reviewedCallSourceSql} as acquisition
+    from voice_call_activity where (${reviewedCallEvidenceSql}) and linked_job_id is not null
+      and exists (select 1 from jobs j where j.id=linked_job_id and j.source in ('phone','manual') and j.status not in ('cancelled','payment_pending'))
+      and not exists (select 1 from leads l where l.job_id=linked_job_id or (l.source='phone' and lower(l.source_ref)=lower(call_sid)))`;
   function aggregate(key: typeof sourceKey, excludeUnattributed=false) {
     return db.select({
       key:sql<string>`key`, leads:sql<number>`sum(lead_count)::int`, bookings:sql<number>`sum(booking_count)::int`,
       revenueCents:sql<number>`coalesce(sum(revenue_cents),0)::int`
     }).from(sql`(
-      with matching as (select id, job_id, source_ref, source, ${key} as key from leads where submitted_at >= ${since} and submitted_at <= now() at time zone 'UTC' and (${genuineLeadSql})),
+      with confirmed_call_sources as (${confirmedCallSources}), matching as (select id, job_id, source_ref, source, ${key} as key from leads left join confirmed_call_sources on confirmed_call_sources.lead_id=leads.id where submitted_at >= ${since} and submitted_at <= now() at time zone 'UTC' and (${genuineLeadSql})
+        ${excludeUnattributed?sql``:sql`union all select id,job_id,source_ref,source,acquisition as key from (${standaloneCalls}) signed where submitted_at >= ${since} and submitted_at<=now() at time zone 'UTC'`}),
       unique_leads as (select case when count(distinct key)=1 then min(key) else 'unknown — conflicting attribution' end as key
         from matching group by case when nullif(trim(source_ref),'') is null then 'lead:'||id::text else source||':'||trim(source_ref) end),
       lead_counts as (select key,count(*) as n from unique_leads group by key),
@@ -95,8 +107,9 @@ export default async (req: Request, _context: Context) => {
     with boundaries as (
       select date_trunc('week', now() at time zone 'America/New_York')
         at time zone 'America/New_York' at time zone 'UTC' as start_at, now() at time zone 'UTC' as end_at
-    ), lead_rows as (
-      select id,job_id,source_ref,source,submitted_at,${sourceKey} as source_key from leads where submitted_at<=now() at time zone 'UTC' and (${genuineLeadSql})
+    ), confirmed_call_sources as (${confirmedCallSources}), lead_rows as (
+      select id,job_id,source_ref,source,submitted_at,${sourceKey} as source_key from leads left join confirmed_call_sources on confirmed_call_sources.lead_id=leads.id where submitted_at<=now() at time zone 'UTC' and (${genuineLeadSql})
+      union all select id,job_id,source_ref,source,submitted_at,acquisition as source_key from (${standaloneCalls}) signed where submitted_at<=now() at time zone 'UTC'
     ), test_only_jobs as (
       select job_id from leads where job_id is not null group by job_id
       having not bool_or(${genuineLeadSql})
@@ -109,7 +122,7 @@ export default async (req: Request, _context: Context) => {
         sum(case when amount_cents<0 or (provider='clover' and (note like 'Customer paid invoice balance through the secure Clover payment link. Reference %' or note like 'Staff card payment verified through Clover. Reference %')) then amount_cents else 0 end) over(partition by job_id) as confirmed_capture_net
       from unique_receipts
     ), milestones as (
-      select j.id,j.created_at,j.completed_at,j.status,j.price_cents,coalesce(a.source_key,case when j.source='phone' then 'Phone call — ad source unconfirmed' when j.source='website' then 'Website — ad source unconfirmed' else nullif(j.source,'') end,'unknown') as source_key,
+      select j.id,j.created_at,j.completed_at,j.status,j.price_cents,coalesce(a.source_key,case when j.source='chatgpt' then 'ChatGPT' when j.source='phone' then 'Phone call — ad source unconfirmed' when j.source='website' then 'Website — ad source unconfirmed' else nullif(j.source,'') end,'unknown') as source_key,
         min(r.created_at) filter(where r.collected >= ceil(j.price_cents*0.20)) as deposit_at,
         coalesce(max(r.net),0) as net, coalesce(max(r.confirmed_capture_net),0) as confirmed_capture_net
       from jobs j left join running r on r.job_id=j.id left join attributed a on a.job_id=j.id
@@ -149,7 +162,7 @@ export default async (req: Request, _context: Context) => {
   }).from(leads)
     .where(sql`(${genuineLeadSql}) and ${verifiedVoiceRef} and ${leads.submittedAt} between
       (date_trunc('week',now() at time zone 'America/New_York') at time zone 'America/New_York' at time zone 'UTC') and now() at time zone 'UTC'`)
-    .groupBy(verifiedVoiceSource).orderBy(verifiedVoiceSource);
+    .groupBy(sql`1`).orderBy(sql`1`);
   const [sources, campaignRows, weekly, funnelEvidence, googleVoiceCalls] = await Promise.all([aggregate(sourceKey), aggregate(campaignKey,true), weeklyQuery, funnel,voiceEvidence]);
 
   return json({

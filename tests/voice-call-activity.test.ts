@@ -126,5 +126,31 @@ test("synthetic Postgres carrier events are idempotent and preserve terminal sta
     const callsHistory=await (await call("call-activity?view=history",99)).json();assert.equal(callsHistory.calls.length,2);
     assert.equal((await pg.query("select count(*)::int n from leads")).rows[0].n,6);
     assert.equal((await pg.query("select count(*)::int n from voice_call_activity")).rows[0].n,5);
+    // Exact existing job and customer independently verified by office. No
+    // new leads, bookings, customers, receipts, or notifications may result.
+    await pg.exec("insert into customers(id,name,phone) values (200,'Existing fixture','(404) 555-0105')");
+    await pg.exec("insert into jobs(id,customer_id,service_type,source,price_cents,status) values (201,200,'Air duct cleaning','phone',62300,'scheduled')");
+    const sidLinked="CA"+"e".repeat(32), testSid="CA"+"b".repeat(32), repeatSid="CA"+"f".repeat(32);
+    const linkPath="call-activity/"+sidLinked+"/link";
+    const evidence={customerName:"Existing fixture",jobId:201,acquisitionSource:"chatgpt",acquisitionEvidenceKind:"caller_stated",acquisitionEvidenceRef:"Caller told office ChatGPT",identityChecked:true,inquiryChecked:true};
+    assert.equal((await call(linkPath,98,"POST",evidence)).status,403);
+    assert.equal((await call(linkPath,99,"POST",{...evidence,identityChecked:false})).status,400);
+    assert.equal((await call(linkPath,99,"POST",{...evidence,acquisitionEvidenceRef:""})).status,400);
+    assert.equal((await call(linkPath,99,"POST",{...evidence,customerName:"Wrong fixture"})).status,409);
+    assert.equal((await call("call-activity/"+testSid+"/link",99,"POST",evidence)).status,409);
+    const confirmed=await call(linkPath,99,"POST",evidence);assert.equal(confirmed.status,200);assert.equal((await confirmed.json()).jobId,201);
+    assert.equal((await (await call(linkPath,99,"POST",evidence)).json()).alreadyLinked,true);
+    await pg.exec("insert into voice_call_activity(call_sid,caller,review_status) values ('CA'||repeat('f',32),'+14045550105','reviewed')");
+    assert.equal((await call("call-activity/"+repeatSid+"/link",99,"POST",evidence)).status,409);
+    const filtered=await (await call("call-activity?view=history&source=chatgpt",99)).json();assert.equal(filtered.calls.length,1);assert.equal(filtered.calls[0].jobId,201);assert.equal(filtered.calls[0].leadId,null);assert.equal(filtered.calls[0].acquisition,"ChatGPT");
+    await recordCallActivity({callSid:sidLinked,caller:"+14045550105",carrierStatus:"completed",durationSeconds:25,detailTurn:10,details:{service:"Air duct cleaning"}});
+    assert.equal((await pg.query("select acquisition_source from voice_call_activity where call_sid=$1",[sidLinked])).rows[0].acquisition_source,"chatgpt");
+    assert.equal((await pg.query("select count(*)::int n from leads")).rows[0].n,6);
+    assert.equal((await pg.query("select count(*)::int n from customers")).rows[0].n,1);
+    assert.equal((await pg.query("select count(*)::int n from jobs")).rows[0].n,1);
+    assert.equal((await pg.query("select count(*)::int n from payments")).rows[0].n,0);
+    assert.equal((await pg.query("select count(*)::int n from notifications")).rows[0].n,0);
+    const orig=(await pg.query("select price_cents,status,source from jobs where id=201")).rows[0];assert.deepEqual(orig,{price_cents:62300,status:"scheduled",source:"phone"});
+
   }finally{await pg.close();}
 });

@@ -1430,3 +1430,32 @@ tbody tr.clickable:hover { background: var(--surface-2); }
 .call-activity-item{padding:.8rem;border:1px solid var(--border,#d8d8d8);border-radius:8px;min-width:0;overflow-wrap:anywhere;}
 .call-activity-item>strong,.call-activity-item>small{display:block;}
 .call-activity-item>p{margin:.45rem 0;}
+
+/* Office Tasks: mobile-first, private API-backed, no local data cache. */
+#view-office-tasks > .card { margin: 12px 0; }
+#view-office-tasks h1 { margin-bottom: 4px; }
+#view-office-tasks summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.office-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: 14px; }
+.office-summary .card { display: grid; gap: 4px; padding: 12px; }
+.office-summary strong { font-size: 1.3rem; }
+.office-summary span { color: var(--muted); font-size: .82rem; }
+.office-task-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 16px 0; }
+.office-task-controls .field { flex: 1; min-width: min(100%,12rem); }
+.office-task-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.office-task-card-head h3 { font-size: 1rem; overflow-wrap: anywhere; }
+.office-task-card { overflow-wrap: anywhere; }
+.office-task-details { white-space: pre-wrap; margin: 10px 0; }
+.office-overdue, .office-error { color: var(--red); font-size: .88rem; }
+.office-priority { background: var(--surface-3); padding: 3px 8px; border-radius: 10px; font-size: .75rem; white-space: nowrap; }
+.office-priority.urgent { color: var(--red); }
+.office-priority.high { color: var(--amber); }
+.office-task-note { border-left: 2px solid var(--border); padding: 6px 10px; margin-bottom: 6px; }
+.office-task-note strong, .office-task-note span { display: block; white-space: pre-wrap; }
+.office-task-note strong { color: var(--muted); font-size: .78rem; }
+.office-task-edit { display: grid; gap: 12px; padding: 10px 0; }
+.office-task-check { display: flex; gap: 10px; align-items: center; min-height: 40px; }
+.office-task-check input { width: 21px; height: 21px; accent-color: var(--brand); }
+.office-import-list { margin: 12px 0 12px 24px; max-height: 400px; overflow: auto; }
+/* More tabs fit on both phones and small desktops without widening the page. */
+.tabs { min-width: 0; max-width: 100%; overflow-x: auto; }
+.tab { flex-shrink: 0; white-space: nowrap; }

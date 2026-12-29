@@ -10,6 +10,7 @@ export const FUNNEL_SOURCES = [
   "Meta referral tagged (paid unconfirmed)",
   "CityLocal referral",
   "Square turnover referral",
+  "ChatGPT referral",
   "Other or untagged website"
 ] as const;
 export type PublicFunnelSource = typeof FUNNEL_SOURCES[number];

@@ -235,6 +235,7 @@ test("an unrecognised role gets the technician set, never a generous default", (
 test("each role is only offered the sections it may open", () => {
   assert.deepEqual(navigationFor(ROLE_OWNER), [
     "dashboard",
+    "office-tasks",
     "book",
     "leads",
     "messages",
@@ -249,6 +250,7 @@ test("each role is only offered the sections it may open", () => {
   ]);
   assert.deepEqual(navigationFor(ROLE_MANAGEMENT_SPECIALIST), [
     "dashboard",
+    "office-tasks",
     "book",
     "leads",
     "jobs",
@@ -258,7 +260,7 @@ test("each role is only offered the sections it may open", () => {
     "commercial",
     "grow"
   ]);
-  assert.deepEqual(navigationFor("admin"), ["dashboard", "book", "messages", "jobs", "maps", "charges", "crew"]);
+  assert.deepEqual(navigationFor("admin"), ["dashboard", "office-tasks", "book", "messages", "jobs", "maps", "charges", "crew"]);
   assert.deepEqual(navigationFor("technician"), ["jobs", "maps"]);
 });
 

@@ -27,7 +27,7 @@
       '<div class="row-between"><div><p class="eyebrow">Revenue attribution</p><h2>' + esc(title) + '</h2></div></div>' +
       (rows && rows.length
         ? '<table><thead><tr><th>' + (title === "Revenue by source" ? "Source" : "Campaign") +
-          '</th><th class="right">Leads</th><th class="right">Booked</th><th class="right">Conv.</th><th class="right">Recorded net</th></tr></thead><tbody>' +
+          '</th><th class="right">Requests</th><th class="right">Booked</th><th class="right">Conv.</th><th class="right">Recorded net</th></tr></thead><tbody>' +
           rows.map(function (row) {
             return '<tr><td><strong>' + esc(row.key || "unknown") + '</strong></td>' +
               '<td class="right mono">' + Number(row.leads || 0) + '</td>' +
@@ -77,7 +77,7 @@
     var confirmed = weekly.reduce(function(sum,row){return sum+Number(row.confirmedCapturePaid || 0);},0);
     panel.innerHTML =
       '<div class="card"><h2>This week: ' + paid + ' of 17 completed this week & recorded paid jobs</h2>' +
-      '<p>Week starts Monday, Atlanta time. Recorded totals are provisional; refunds reduce balances, conflicting receipt identities are excluded. Strictly confirmed capture subset: ' + confirmed + '. Legacy/manual payment verification, call coverage, ad spend and cost per acquisition are incomplete.</p>' +
+      '<p>Week starts Monday, Atlanta time. Booking requests include reviewed genuine signed calls linked to existing jobs only when no separate inquiry exists. Recorded totals are provisional; refunds reduce balances, conflicting receipt identities are excluded. Strictly confirmed capture subset: ' + confirmed + '. Legacy/manual payment verification, call coverage, ad spend and cost per acquisition are incomplete.</p>' +
       '<table><thead><tr><th>Source</th><th>Booking requests</th><th>Booked</th><th>Deposit covered (recorded)</th><th>Completed paid (recorded)</th><th>Confirmed capture subset</th></tr></thead><tbody>' +
       weekly.map(function (row) { return '<tr><td>' + esc(row.key) + '</td><td>' + Number(row.requests) +
         '</td><td>' + Number(row.bookings || 0) + '</td><td>' + Number(row.deposits) + '</td><td>' + Number(row.completedPaid) + '</td><td>' + Number(row.confirmedCapturePaid || 0) + '</td></tr>'; }).join('') +
