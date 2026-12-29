@@ -1,5 +1,5 @@
 import {preferredVoiceTime} from "./voice-schedule.ts";
-import {normalizeVoiceSpeech,hvacQuoteRequest,explicitVoiceService,unsupportedVoiceScope,quoteForVoiceState,money, needsStainNotice, STAIN_NOTICE, type VoiceCallState,type VoiceService} from "./voice-agent.ts";
+import {normalizeVoiceSpeech,hvacQuoteRequest,explicitVoiceService,explicitCarpetAreaCount,unsupportedVoiceScope,quoteForVoiceState,money, needsStainNotice, STAIN_NOTICE, type VoiceCallState,type VoiceService} from "./voice-agent.ts";
 const labels:Record<VoiceService,string>={carpet:"carpet cleaning",duct:"air duct cleaning",dryer:"dryer vent cleaning",upholstery:"upholstery cleaning",move:"move-in/move-out cleaning",hvac:"HVAC service",rug:"area rug cleaning",mattress:"mattress cleaning",tile:"tile and grout cleaning",hard_floor:"hard floor cleaning",luxury_furniture:"specialty furniture cleaning",pet_odor:"pet odor treatment",mold:"mold treatment",water_extraction:"water extraction",restoration:"restoration",commercial:"commercial cleaning",combo:"carpet and air ducts",treatment:"specialty treatment"};
 export function cartLabel(items:VoiceService[]):string{return items.map(x=>labels[x]).join(", ");}
 export function cartItems(state:VoiceCallState):VoiceService[]{
@@ -34,12 +34,22 @@ export function spokenCartServices(utterance:string):VoiceService[]{
  if(!matches.length){const one=explicitVoiceService(text);if(one && one!=="combo") matches.push(one);}
  return [...new Set(matches)];
 }
+/** A plausible acoustic substitution is not itself consent to add a paid service. */
+export function possibleDryerVent(utterance:string):boolean{
+ const words=normalizeVoiceSpeech(utterance).toLowerCase();
+ if(/\b(?:dryer vent|dryer lint|lint vent)\b/.test(words)||/\b(?:no|not|without|remove|repair|parts|replace)\b/.test(words))return false;
+ return /\b(?:dry|drive)\s+vent(?:s)?\s+(?:cleaner|cleaning|clean)\b/.test(words) || /\b(?:dryer|drier|driver|dry er)\s+(?:(?:back|bank|bag|bend|bet|bat|vented|went|van|vane|event|bent)\s+)?(?:cleaner|cleaning|clean)\b/.test(words)
+   || /\b(?:dryer|drier|driver|dry er)\s+(?:back|bank|bag|bend|bet|bat|went|van|vane|bent)\b/.test(words);
+}
+export function unfinishedCartIntent(utterance:string):boolean{
+ return /^(?:also|and|plus|add|include|also add|one more|something else|yes,? (?:also|add|one more))[.! ]*$/i.test(utterance.trim());
+}
 export type CartEdit={items:VoiceService[];uncertain:boolean;removed:boolean}|null;
 export function editVoiceCart(state:VoiceCallState,utterance:string):CartEdit{
  const text=normalizeVoiceSpeech(utterance).toLowerCase();
  const items=cartItems(state), picked=spokenCartServices(text);
  if(cartDone(text))return null;
- if(items.length && /\b(?:add|also|include|remove|replace)\b/.test(text) && !picked.length)return {items,uncertain:true,removed:false};
+ if(items.length && /\b(?:add|also|include|remove|replace)\b/.test(text) && !picked.length)return null;
  const remove=/\b(?:remove|skip|drop|take off|without|no|not)\b/.test(text)&&picked.length>0;
  const add=/\b(?:add|also|plus|with|along with|included?|and)\b/.test(text)&&picked.length>0;
  const replace=/\b(?:instead|replace|change to|switch to|actually only)\b/.test(text)&&picked.length>0;
@@ -57,8 +67,7 @@ export function setVoiceCart(state:VoiceCallState,edit:NonNullable<CartEdit>,utt
  const carpet=items.includes("carpet"), duct=items.includes("duct"), dryer=items.includes("dryer");
  const supported=items.length===1&&["carpet","duct","dryer"].includes(items[0])||items.length===2&&dryer&&(carpet||duct);
  const primary=carpet?"carpet":duct?"duct":items[0]||null;
- const areaMatch=utterance.match(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:standard\s+)?(?:rooms?|areas?|bedrooms?)\b/i);
- const n=areaMatch?Number(areaMatch[1])||["","one","two","three","four","five","six","seven","eight","nine","ten"].indexOf(areaMatch[1].toLowerCase()):null;
+ const n=explicitCarpetAreaCount(utterance);
  const masterMention=/\bmaster (?:bed)?room\b/i.test(utterance);
  const bedroomMatch=/\b(?:bedrooms?|master bedroom)\b/i.test(utterance);
  const bedroomCount=carpet && masterMention && bedroomMatch && n? n : carpet?state.bedroomCount:undefined;

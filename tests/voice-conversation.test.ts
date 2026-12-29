@@ -94,3 +94,54 @@ test("duct sanitizer option and dryer add-on choice remain distinct and move for
  reply=await add.say("No more");assert.match(reply,/first and last name/);
  assert.equal(add.bookingCount,0);
 });
+
+test("exact latest carrier replay: empty speech, five rooms, also, dryer back cleaner, ambiguous reply",async()=>{
+ const sim=simulation();
+ let reply=await sim.say("");
+ assert.match(reply,/I did not hear/);assert.match(reply,/hints="[^"]*dryer vent cleaning/);assert.match(reply,/speechTimeout="3"/);
+ reply=await sim.say("5 room. Carpet cleaning.",".8197944");
+ assert.equal(sim.state?.carpetAreas,5);assert.match(reply,/first and last name/);assert.match(reply,/hints="[^"]*dryer vent cleaning/);
+ reply=await sim.say("Also.",".7362059");
+ assert.match(reply,/What additional service/);assert.equal(sim.state?.awaitingCartItem,true);assert.equal(sim.state?.cartUncertain,false);
+ reply=await sim.say("Add dryer back cleaner.",".48040852");
+ assert.match(reply,/Did you mean dryer vent cleaning as an add-on/);assert.doesNotMatch(reply,/already on your list/);
+ assert.deepEqual(cartItems(sim.state!),["carpet"]);assert.equal(sim.state?.pendingDryerClarification,true);assert.equal(sim.state?.carpetAreas,5);
+ assert.equal(quoteForVoiceState(sim.state!),null);
+ reply=await sim.say("I don't have.",".530812");assert.match(reply,/Did you mean dryer vent cleaning as an add-on/);assert.doesNotMatch(reply,/<Dial/);
+ assert.deepEqual(cartItems(sim.state!),["carpet"]);
+ reply=await sim.say("Yes.",".95");assert.match(reply,/\$229\.00/);assert.match(reply,/\$45\.80/);
+ assert.deepEqual(cartItems(sim.state!),["carpet","dryer"]);assert.equal(sim.state?.carpetAreas,5);assert.equal(sim.state?.confirmed,false);
+ reply=await sim.say("Done");assert.match(reply,/first and last name/);assert.equal(sim.bookingCount,0);
+});
+test("uncertain add-on hypotheses require confirmation and never silently mutate or transfer after first ambiguity",async()=>{
+ for(const phrase of ["add dryer back cleaner","add drier bank cleaning","dryer went cleaning","dryer cleaning","add driver bent cleaner","add dry vent cleaning"]){
+  const sim=simulation();await sim.say("5 room carpet cleaning");
+  let reply=await sim.say(phrase,".58");
+  assert.match(reply,/Did you mean dryer vent cleaning as an add-on/,phrase);assert.deepEqual(cartItems(sim.state!),["carpet"]);
+  reply=await sim.say("No");assert.doesNotMatch(reply,/<Dial/);assert.deepEqual(cartItems(sim.state!),["carpet"]);
+  assert.equal(sim.state?.pendingDryerClarification,false);assert.equal(sim.bookingCount,0);
+ }
+ const unknown=simulation();await unknown.say("5 room carpet cleaning");
+ const result=await unknown.say("add piano cleaning");
+ assert.match(result,/What additional service/);assert.doesNotMatch(result,/already on your list/);
+ assert.equal(unknown.state?.cartUncertain,false);assert.deepEqual(cartItems(unknown.state!),["carpet"]);
+});
+test("ambiguous clarification retries are bounded and clear dryer speech is accepted once",async()=>{
+ const sim=simulation();await sim.say("5 room carpet cleaning");
+ await sim.say("add dryer back cleaner",".48");
+ let reply=await sim.say("maybe");assert.doesNotMatch(reply,/<Dial/);
+ reply=await sim.say("maybe");assert.match(reply,/<Dial/);assert.equal(sim.bookingCount,0);
+ const clean=simulation();await clean.say("5 room carpet cleaning");
+ await clean.say("also");reply=await clean.say("dryer vent cleaning");
+ assert.deepEqual(cartItems(clean.state!),["carpet","dryer"]);assert.match(reply,/\$229\.00/);
+ assert.equal(clean.bookingCount,0);
+});
+test("unsupported dryer repair is not converted to cleaning and initial compound ambiguity stays unquoted",async()=>{
+ const standalone=simulation();let reply=await standalone.say("dryer back cleaning",".6");
+ assert.match(reply,/Did you mean dryer vent cleaning/);assert.equal(standalone.state?.service,null);
+ reply=await standalone.say("yes");assert.match(reply,/only service/);assert.equal(standalone.state?.service,"dryer");
+ assert.equal(standalone.bookingCount,0);
+ const repair=simulation();reply=await repair.say("dryer back repair",".6");assert.doesNotMatch(reply,/Did you mean dryer vent cleaning/);assert.doesNotMatch(reply,/\$200\.00/);assert.equal(repair.bookingCount,0);
+ const combo=simulation();reply=await combo.say("5 room carpet cleaning plus dryer back cleaner",".7");
+ assert.match(reply,/Did you mean dryer vent cleaning as an add-on/);assert.equal(combo.state?.carpetAreas,5);assert.deepEqual(cartItems(combo.state!),["carpet"]);
+});

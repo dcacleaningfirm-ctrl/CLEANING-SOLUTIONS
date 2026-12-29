@@ -5,6 +5,7 @@ import {
   fallbackVoiceTurn,
   fixedScopeAnswer,
   explicitVoiceService,
+  explicitCarpetAreaCount,
   spokenCallerName,
   masterAreaAnswer,
   dryerPlacementChoice,
@@ -38,7 +39,7 @@ import {
   twiml
 } from "./twilio-voice.ts";
 
-import {cartItems, cartLabel, editVoiceCart, setVoiceCart, cartReviewQuestion, cartDone, cartProceed, cartPlanningTotal, contactReviewQuestion, applyContactReview, spokenCartServices} from "./voice-cart.ts";
+import {cartItems, cartLabel, editVoiceCart, setVoiceCart, cartReviewQuestion, cartDone, cartProceed, cartPlanningTotal, contactReviewQuestion, applyContactReview, spokenCartServices, possibleDryerVent, unfinishedCartIntent} from "./voice-cart.ts";
 import {voiceFaqAnswer} from "./voice-faq.ts";
 import {preferredVoiceTime} from "./voice-schedule.ts";
 
@@ -178,7 +179,69 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
       );
     }
     await store.setJSON(callSid, state);
-    return twiml(`${gather("I did not hear that. Please say it again.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    const retry=state.pendingDryerClarification?"I did not hear that. Did you mean dryer vent cleaning"+(cartItems(state).some(item=>item!=="dryer")?" as an add-on":"")+"? Please say yes or no.":"I did not hear that. Please say it again.";
+    return twiml(`${gather(retry)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  // A plausible ASR substitution is not an actual service selection. Confirm
+  // only that specific item, and never treat "yes" here as final booking consent.
+  const dryerQuestion=()=>cartItems(state!).some(item=>item!=="dryer")
+    ?"Did you mean dryer vent cleaning as an add-on? Please say yes or no."
+    :"Did you mean dryer vent cleaning? Please say yes or no.";
+  if(state.pendingDryerClarification&&!likelyHumanRequest(utterance)){
+    const positive=finalVoiceConfirmation(utterance)||/^(?:yes,? )?(?:add )?(?:the )?dryer vent(?: cleaning)?[.! ]*$/i.test(utterance);
+    const negative=/^(?:no|no thanks|no thank you|not dryer vent|not that)[.! ]*$/i.test(utterance);
+    if(positive){
+      state={...state,pendingDryerClarification:false,awaitingCartItem:false,confirmed:false,emptyTurns:0};
+      const items=cartItems(state);
+      if(items.some(item=>item!=="dryer")){
+        if(!items.includes("dryer"))state=setVoiceCart(state,{items:[...items,"dryer"],uncertain:false,removed:false},"add dryer vent cleaning");
+        else state={...state,cartReviewPending:true,cartReviewed:false,turn:state.turn+1};
+        await store.setJSON(callSid,state);capture();
+        const price=cartPlanningTotal(state);
+        return twiml(`${gather((items.includes("dryer")?"Dryer vent cleaning is already on your request.":"I have added dryer vent cleaning to your request.")+ (price?" "+price:"")+" Repairs and parts are not included. Would you like to add or remove anything? Say done to continue.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+      }
+      state=applyVoicePatch(state,{service:"dryer"},new Date(),"dryer vent cleaning");
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather(nextVoiceQuestion(state)||"Is this your only cleaning service?")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    if(negative){
+      state={...state,pendingDryerClarification:false,awaitingCartItem:false,confirmed:false,emptyTurns:0,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather(state.cartReviewPending?"No problem. Would you like to add or remove anything? Say done to continue.":nextVoiceQuestion(state)||"Which service would you like?")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    state.emptyTurns+=1;state.updatedAt=new Date().toISOString();
+    if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I could not confirm which additional service you need. The office can review your existing request and arrange a callback if needed.")));
+    await store.setJSON(callSid,state);
+    return twiml(`${gather("I want to be sure I heard you correctly. "+dryerQuestion())}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  if(possibleDryerVent(utterance)&&!likelyHumanRequest(utterance)&&!likelyCommercialRequest(utterance)&&!unsupportedVoiceScope(utterance)){
+    // Retain independently clear carpet scope even if the other phrase was misheard.
+    if(!state.service&&spokenCartServices(utterance).includes("carpet")){
+      state=setVoiceCart(state,{items:["carpet"],uncertain:false,removed:false},utterance);
+    }
+    state={...state,pendingDryerClarification:true,awaitingCartItem:false,confirmed:false,emptyTurns:0,turn:state.turn+1,updatedAt:new Date().toISOString()};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(dryerQuestion())}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  if(cartItems(state).length&&!likelyHumanRequest(utterance)&&!likelyCommercialRequest(utterance)&&!voiceFaqAnswer(state,utterance)){
+    const unknownEdit=/\b(?:add|also|include)\b/i.test(utterance)&&!spokenCartServices(utterance).length&&!cartDone(utterance)&&!dryerPlacementChoice(utterance);
+    if(unfinishedCartIntent(utterance)||unknownEdit){
+      state={...state,awaitingCartItem:true,confirmed:false,updatedAt:new Date().toISOString(),turn:state.turn+1};
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather("Of course. What additional service would you like?")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    if(state.awaitingCartItem&&!spokenCartServices(utterance).length){
+      if(cartDone(utterance)||cartProceed(utterance)){
+        state={...state,awaitingCartItem:false,confirmed:false,emptyTurns:0,turn:state.turn+1,updatedAt:new Date().toISOString()};
+        if(!state.cartReviewPending){await store.setJSON(callSid,state);capture();return twiml(`${gather(nextVoiceQuestion(state)||"What else can I help you with?")}<Redirect method="POST">/api/voice/turn</Redirect>`);}
+      }else{
+        state.emptyTurns+=1;state.updatedAt=new Date().toISOString();
+        if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I did not catch the additional service. The office can help review the request.")));
+        await store.setJSON(callSid,state);
+        return twiml(`${gather("What service did you want to add? You can say dryer vent cleaning, air ducts, or done.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+      }
+    }
   }
 
   // A statement of requested services followed by a question is still an order
@@ -223,14 +286,14 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
   const edit=expectedDuctChoice||expectedScopeAnswer||state.cartReviewPending&&(cartDone(utterance)||cartProceed(utterance))?null:editVoiceCart(state,utterance);
   if(edit && !likelyCommercialRequest(utterance)){
     const updated=setVoiceCart(state,edit,utterance);
-    const duplicate=cartItems(state).join("|")===cartItems(updated).join("|")&&state.carpetAreas===updated.carpetAreas&&Boolean(state.masterSizePending)===Boolean(updated.masterSizePending)&&Boolean(state.cartUncertain)===Boolean(updated.cartUncertain)&&!edit.removed;
+    const duplicate=spokenCartServices(utterance).length>0&&cartItems(state).join("|")===cartItems(updated).join("|")&&state.carpetAreas===updated.carpetAreas&&Boolean(state.masterSizePending)===Boolean(updated.masterSizePending)&&Boolean(state.cartUncertain)===Boolean(updated.cartUncertain)&&!edit.removed;
     if(duplicate){
       state={...state,turn:state.turn+1,updatedAt:new Date().toISOString()};
       const question=state.cartReviewPending?"Would you like to add or remove anything? Say done to continue.":state.contactReviewPending?contactReviewQuestion(state):nextVoiceQuestion(state);
       await store.setJSON(callSid,state);capture();
       return twiml(`${gather("That service is already on your list. "+(question||"Please tell me what you would like to change."))}<Redirect method="POST">/api/voice/turn</Redirect>`);
     }
-    state=updated;
+    state={...updated,awaitingCartItem:false};
     capture();
     await store.setJSON(callSid,state);
     return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
@@ -343,7 +406,15 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
       await store.setJSON(callSid,state);
       return twiml(`${gather("Yes, I have "+cartLabel(cartItems(state))+". "+currentQuestion)}<Redirect method="POST">/api/voice/turn</Redirect>`);
     }
-    if(recognized) patch={service:recognized};
+    if(recognized){
+      if(recognized==="carpet"&&state.service!=="carpet"&&explicitCarpetAreaCount(utterance)){
+        state=setVoiceCart(state,{items:["carpet"],uncertain:false,removed:false},utterance);
+        state={...state,cartReviewPending:false,cartReviewed:false};
+        await store.setJSON(callSid,state);capture();
+        return twiml(`${gather(nextVoiceQuestion(state)||"What carpet cleaning details should I note?")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+      }
+      patch={service:recognized};
+    }
     else if(state.service==="dryer"&&!state.dryerPlacement){const choice=dryerPlacementChoice(utterance);if(choice){state=applyVoicePatch(state,{},new Date(),utterance);await store.setJSON(callSid,state);capture();return twiml(`${gather(nextVoiceQuestion(state)||"Please tell me what cleaning you need.")}<Redirect method="POST">/api/voice/turn</Redirect>`);}patch={};}
     else if(!state.customerName && state.service){
       const name=spokenCallerName(state,utterance);

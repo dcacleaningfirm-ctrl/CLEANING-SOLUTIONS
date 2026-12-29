@@ -282,8 +282,9 @@ test("HVAC speech is quote-only, never misclassified as duct cleaning",()=>{
 test("service speech hints permit multiword utterance and leave payment Gather unchanged",()=>{
   const xml=gather("Which service do you need?");
   assert.match(xml,/hints="[^"]*dryer vent cleaning/);
-  assert.match(xml,/speechTimeout="2"/);
-  assert.doesNotMatch(gather("May I have your name?"),/hints=/);
+  assert.match(xml,/speechTimeout="3"/);
+  assert.match(gather("May I have your name?"),/hints="[^"]*dryer vent cleaning/);
+  assert.match(gather("I did not hear that. Please say it again."),/hints="[^"]*dryer vent cleaning/);
   assert.doesNotMatch(gatherPayment("Pay now"),/hints=/);
 });
 

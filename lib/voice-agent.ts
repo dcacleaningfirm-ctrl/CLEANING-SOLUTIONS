@@ -34,6 +34,8 @@ export interface VoiceCallState {
   cartReviewed?: boolean;
   faqTurns?: number;
   conversationAttempts?: number;
+  awaitingCartItem?: boolean;
+  pendingDryerClarification?: boolean;
   contactReviewPending?: boolean;
   city?: string;
   callbackConfirmed?: boolean;
@@ -89,6 +91,10 @@ const SPOKEN_NUMBERS: Record<string, number> = {
   twelve: 12
 };
 
+export function explicitCarpetAreaCount(value:string):number|null{
+ const match=value.match(/\b([1-9]|[1-3]\d|40|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:standard\s+)?(?:rooms?|areas?|bedrooms?)\b/i);
+ return match?(Number(match[1])||SPOKEN_NUMBERS[match[1].toLowerCase()]||null):null;
+}
 function spokenCount(value: string): number | null {
   const digit = value.match(/\b([1-9]|[1-3]\d|40)\b/);
   if (digit) return Number(digit[1]);
@@ -238,7 +244,7 @@ export function spokenCallerName(state:VoiceCallState,utterance:string):string|n
  const marked=/^(?:my name is|this is|i am|i'm)\s+/i.test(text);
  if(!marked && (!state.service||state.customerName))return null;
  const name=text.replace(/^(?:my name is|this is|i am|i'm)\s+/i,"").trim().replace(/[.!]$/,"");
- if(explicitVoiceService(name) || /\b(?:clean|cleaning|vent|service|book|appointment|yes|no|hello|need|want|price|quote|today|tomorrow)\b/i.test(name))return null;
+ if(explicitVoiceService(name) || /\b(?:clean|cleaner|cleaning|dryer|drier|vent|service|book|appointment|yes|no|hello|need|want|price|quote|today|tomorrow)\b/i.test(name))return null;
  return /^[a-z][a-z'-]+(?: [a-z][a-z'-]*| [a-z]\.){1,3}$/i.test(name)?name:null;
 }
 export function fallbackVoiceTurn(
@@ -485,7 +491,7 @@ export function defaultPromotionFor(service: VoiceService | null): Promotion | n
 
 export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
   if (state.service==="dryer" && state.dryerPlacement==="addon")return null;
-  if (state.masterSizePending || state.quoteOnly || quoteOnlyService(state.service) || state.cartReviewPending || state.cartUncertain || state.callbackDifferent || state.contactReviewPending) return null;
+  if (state.pendingDryerClarification || state.awaitingCartItem || state.masterSizePending || state.quoteOnly || quoteOnlyService(state.service) || state.cartReviewPending || state.cartUncertain || state.callbackDifferent || state.contactReviewPending) return null;
   const cart=state.cartServices;
   if(cart && (cart.length===0 || (cart.length===1 && cart[0]!==state.service)))return null;
   if(cart && cart.length>1 && !(cart.length===2 && cart.includes("dryer") && ((cart.includes("carpet") && state.promotionCode==="FIVEDRY229" && Boolean(state.carpetAreas && state.carpetAreas<=5))||(cart.includes("duct") && state.promotionCode==="DUCTDRY525"))))return null;
