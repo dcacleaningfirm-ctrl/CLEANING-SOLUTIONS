@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 
-export const DCA_VOICE = "Polly.Joanna-Generative";
+// Twilio supports Ayanda Neural in South African English; recognition remains US English.
+export const DCA_VOICE = "Polly.Ayanda-Neural";
+export const DCA_SAY_LANGUAGE = "en-ZA";
+export const DCA_ASR_LANGUAGE = "en-US";
 
 export function escapeXml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (char) =>
@@ -16,17 +19,18 @@ export function twiml(inner: string, status = 200): Response {
 }
 
 export function say(message: string): string {
-  return `<Say voice="${DCA_VOICE}" language="en-US">${escapeXml(message)}</Say>`;
+  return `<Say voice="${DCA_VOICE}" language="${DCA_SAY_LANGUAGE}">${escapeXml(message)}</Say>`;
 }
 
 export function gather(question: string, action = "/api/voice/turn"): string {
-  return `<Gather input="speech dtmf" action="${escapeXml(action)}" method="POST" speechTimeout="auto" actionOnEmptyResult="true">${say(
+  const hints = /which service do you need/i.test(question) ? ' numDigits="1" hints="dryer vent cleaning,drier vent cleaning,air duct cleaning,carpet cleaning,upholstery cleaning,HVAC tune-up,HVAC maintenance,HVAC repair,move out cleaning"' : "";
+  return `<Gather input="speech dtmf" language="${DCA_ASR_LANGUAGE}" action="${escapeXml(action)}" method="POST" timeout="7" speechTimeout="2" actionOnEmptyResult="true"${hints}>${say(
     question
   )}</Gather>`;
 }
 
 export function gatherPayment(message: string, action = "/api/voice/turn"): string {
-  return `<Gather input="dtmf speech" action="${escapeXml(action)}" method="POST" timeout="60" speechTimeout="auto" numDigits="1" actionOnEmptyResult="true">${say(
+  return `<Gather input="dtmf speech" language="${DCA_ASR_LANGUAGE}" action="${escapeXml(action)}" method="POST" timeout="60" speechTimeout="auto" numDigits="1" actionOnEmptyResult="true">${say(
     message
   )}</Gather>`;
 }
@@ -75,7 +79,7 @@ export function likelyHumanRequest(utterance: string): boolean {
 }
 
 export function likelyCommercialRequest(utterance: string): boolean {
-  return /\bcommercial\b|\bapartment (?:complex|community|property)\b|\bproperty manager\b|\bfacilit(?:y|ies)\b|\boffice building\b|\bchurch\b|\bhotel\b|\brestaurant\b|\bschool\b|\bwarehouse\b|\bretail store\b/i.test(
+  return /\bcommercial\b|\bapartment (?:complex|community|property)\b|\bproperty manager\b|\bfacilit(?:y|ies)\b|\boffice (?:building|cleaning)\b|\bchurch\b|\bhotel\b|\brestaurant\b|\bschool\b|\bwarehouse\b|\bretail store\b/i.test(
     utterance
   );
 }

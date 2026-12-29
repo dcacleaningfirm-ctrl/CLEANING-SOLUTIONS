@@ -64,7 +64,7 @@ export default async (req: Request, context: Context) => {
     const firstQuestion = nextVoiceQuestion(state) || "How may I help you today?";
     return twiml(
       `${say(
-        "Thanks for calling DCA Cleaning Solutions! I am your automated scheduling assistant, and I am happy to help you book a cleaning today. I can also connect you with the DCA office for live support."
+        "Thanks for calling DCA Cleaning Solutions! I am your automated scheduling assistant, and I can help you book cleaning or dryer vent service, and connect you with the office for HVAC tune-ups, maintenance and repair quotes. I can also connect you with the DCA office for live support."
       )}${gather(
         firstQuestion
       )}<Redirect method="POST">/api/voice/turn</Redirect>`

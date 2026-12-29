@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
 import test from "node:test";
 
 import {
@@ -7,13 +9,28 @@ import {
   appointmentTime,
   carpetPromotionFor,
   fallbackVoiceTurn,
+  explicitVoiceService,
+  quoteOnlyService,
+  quoteOnlyServiceMessage,
+  namedVoicePromotion,
+  residentialMoveReference,
+  officePromoMessage,
+  voicePatchHasSignal,
+  explicitServiceChange,
+  voiceMenuDigit,
+  normalizeVoiceSpeech,
+  hvacQuoteRequest,
+  nextVoiceQuestion,
   newVoiceCall,
   quoteForVoiceState,
   stateIsBookable
 } from "../lib/voice-agent.ts";
+import {PROMOTIONS} from "../lib/promotions.ts";
 import {
   escapeXml,
   gatherPayment,
+  transfer,
+  gather,
   likelyCommercialRequest,
   likelyHumanRequest,
   publicWebhookUrl,
@@ -125,7 +142,7 @@ test("voice XML is escaped and human requests are detected without AI", () => {
   assert.equal(escapeXml(`A&B <test> "quote"`), "A&amp;B &lt;test&gt; &quot;quote&quot;");
   assert.equal(
     say("Welcome & hello!"),
-    '<Say voice="Polly.Joanna-Generative" language="en-US">Welcome &amp; hello!</Say>'
+    '<Say voice="Polly.Ayanda-Neural" language="en-ZA">Welcome &amp; hello!</Say>'
   );
   assert.equal(likelyHumanRequest("Please transfer me to Shacole"), true);
   assert.equal(likelyHumanRequest("I need three rooms cleaned"), false);
@@ -235,4 +252,117 @@ test("ambiguous and complex requests do not receive automatic quotes",()=>{
   }
   const ambiguous=applyVoicePatch(newVoiceCall("CA-local",""),{service:"duct",promotionCode:"DUCT349"},new Date(),"air duct cleaning");
   assert.equal(quoteForVoiceState(ambiguous),null);
+});
+
+test("service-first voice intake understands dryer phrase variants, not as caller names",()=>{
+  const start=newVoiceCall("CA-local","+14045550101");
+  assert.match(nextVoiceQuestion(start)||"",/dryer vent cleaning/);
+  for(const phrase of ["dryer vent cleaning","drier vent cleaning","dry er vent","driver vent cleaning","dryervents","dryer vents","dryer lint cleaning"]){
+    assert.equal(explicitVoiceService(phrase),"dryer");
+    const patch=fallbackVoiceTurn(start,phrase,"2026-12-29");
+    assert.equal(patch.service,"dryer"); assert.equal(patch.customerName,undefined);
+    const state=applyVoicePatch(start,patch,new Date(),normalizeVoiceSpeech(phrase));
+    assert.equal(quoteForVoiceState(state)?.totalCents,20000);
+    assert.equal(quoteForVoiceState(state)?.depositCents,4000);
+    assert.match(nextVoiceQuestion(state)||"",/first and last name/);
+    assert.equal(fallbackVoiceTurn(state,phrase,"2026-12-29").customerName,undefined);
+  }
+  assert.equal(explicitVoiceService("no dryer vent cleaning"),null);
+});
+test("HVAC speech is quote-only, never misclassified as duct cleaning",()=>{
+  for(const phrase of ["HVAC tune-up","H V A C maintenance","AC maintenance","air conditioning tune up","refrigerant recharge","maintenance","HVAC repair"]){
+    assert.equal(hvacQuoteRequest(phrase),true);
+    const state=applyVoicePatch(newVoiceCall("CA-local",""),{service:"hvac"},new Date(),phrase);
+    assert.equal(quoteForVoiceState(state),null);assert.equal(stateIsBookable(state),false);
+  }
+  assert.equal(hvacQuoteRequest("air duct cleaning"),false);
+});
+test("service speech hints permit multiword utterance and leave payment Gather unchanged",()=>{
+  const xml=gather("Which service do you need?");
+  assert.match(xml,/hints="[^"]*dryer vent cleaning/);
+  assert.match(xml,/speechTimeout="2"/);
+  assert.doesNotMatch(gather("May I have your name?"),/hints=/);
+  assert.doesNotMatch(gatherPayment("Pay now"),/hints=/);
+});
+
+test("keypad fallback and explicit service correction clear the earlier quote",()=>{
+  assert.equal(voiceMenuDigit("3"),"dryer");
+  assert.equal(voiceMenuDigit("6"),"hvac");
+  assert.equal(voiceMenuDigit("0"),"office");
+  assert.equal(voiceMenuDigit("9"),null);
+  let state=applyVoicePatch(newVoiceCall("CA-local",""),{customerName:"Test",service:"carpet",carpetAreas:5,petTreatment:true});
+  assert.equal(explicitServiceChange(state,"Actually, dryer vent cleaning"),"dryer");
+  assert.equal(explicitServiceChange(state,"with dryer vent cleaning"),null);
+  state=applyVoicePatch(state,{service:"dryer"},new Date(),"Actually, dryer vent cleaning");
+  assert.equal(state.carpetAreas,null);assert.equal(state.petTreatment,null);assert.equal(state.confirmed,false);
+  assert.equal(quoteForVoiceState(state)?.totalCents,20000);
+});
+
+test("published service lanes are recognized and acknowledged without invented prices",()=>{
+  const entries=[["area rug cleaning","rug"],["mattress cleaning","mattress"],["tile and grout cleaning","tile"],["hardwood floor cleaning","hard_floor"],["designer furniture cleaning","luxury_furniture"],["upholstery cleaning","upholstery"],["pet odor treatment","pet_odor"],["mold remediation","mold"],["flood cleanup","water_extraction"],["carpet restoration","restoration"],["move out cleaning","move"],["carpet and air duct cleaning","combo"],["antimicrobial treatment","treatment"],["HVAC tune up","hvac"]] as const;
+  for(const [phrase,service] of entries){
+    assert.equal(explicitVoiceService(phrase),service,phrase);
+    assert.equal(quoteOnlyService(service),true);
+    const state=applyVoicePatch(newVoiceCall("CA-local",""),{service},new Date(),phrase);
+    assert.equal(quoteForVoiceState(state),null,phrase);
+    assert.equal(stateIsBookable(state),false);
+    assert.match(quoteOnlyServiceMessage(service),/office will review/);
+    assert.doesNotMatch(quoteOnlyServiceMessage(service),/\$/);
+  }
+});
+test("all published offer codes have exact scope and reference totals, never a new charge",()=>{
+  for(const p of PROMOTIONS){
+    assert.equal(namedVoicePromotion(p.code)?.code,p.code,p.code);
+    const spoken=officePromoMessage(p);
+    assert.ok(spoken.includes(p.summary),p.code);
+    assert.ok(spoken.includes("$"+(p.price+25).toFixed(2)),p.code);
+    assert.match(spoken,/office will verify/);
+  }
+  assert.equal(namedVoicePromotion("FIVEPET or FIVEDEEP"),null);
+  assert.equal(namedVoicePromotion("DUCT349 two HVAC systems"),null);
+  assert.equal(namedVoicePromotion("five rooms deep cleaning with pet treatment")?.code,"FIVEPET");
+  assert.equal(namedVoicePromotion("essential clean")?.code,"MOVE249");
+});
+test("voice-first prompt never speaks dial instructions; empty extraction is detectable",()=>{
+  const question=nextVoiceQuestion(newVoiceCall("CA-local",""))||"";
+  assert.match(question,/tell me what you need/);
+  assert.doesNotMatch(question,/press|dial/i);
+  assert.equal(voicePatchHasSignal({customerName:null,service:null,confirmed:false,wantsHuman:false}),false);
+  assert.equal(voicePatchHasSignal({petTreatment:false}),true);
+});
+
+test("voice promotion figures match the public pricing source exactly",()=>{
+  const context={window:{}} as any;
+  runInNewContext(readFileSync(new URL("../data/pricing.js",import.meta.url),"utf8"),context);
+  const pricing=context.window.DCA_PRICING;
+  assert.equal(pricing.environmentalFee,25);
+  assert.equal(pricing.treatments.dryerVent.price,175);
+  assert.equal(pricing.specials.length,PROMOTIONS.length);
+  for(const p of PROMOTIONS)assert.equal(pricing.specials.find((x:any)=>x.code===p.code)?.price,p.price,p.code);
+});
+test("second unclear or silent answer routes to office, with voice-first payment recovery",()=>{
+  const route=readFileSync(new URL("../netlify/functions/voice-turn.mts",import.meta.url),"utf8");
+  assert.match(route,/state.emptyTurns>=2.*finishCall/);
+  assert.match(route,/state.emptyTurns >= 2/);
+  assert.match(route,/say payment complete/i);
+  assert.doesNotMatch(route,/press 1|press 2/i);
+});
+
+test("legacy residential move packages remain distinct from small vacant unit offers",()=>{
+  assert.equal(namedVoicePromotion("move out deep clean"),null);
+  assert.equal(namedVoicePromotion("vacant apartment deep clean")?.code,"MOVE399");
+  assert.match(residentialMoveReference("basic move out refresh")||"",/224.99/);
+  assert.match(residentialMoveReference("residential move out deep clean")||"",/574.99/);
+  assert.match(residentialMoveReference("complete home move out cleaning")||"",/924.99/);
+  assert.equal(residentialMoveReference("vacant move out deep clean"),null);
+});
+
+test("all receptionist generated prompts use supported Ayanda Neural locale while ASR stays US English",()=>{
+  const speech=[say("Hello & welcome"),gather("Which service do you need?"),gatherPayment("Say payment complete"),transfer("+14045550101","The office can help.")];
+  for(const xml of speech){
+    assert.match(xml,/<Say voice="Polly.Ayanda-Neural" language="en-ZA">/);
+    assert.doesNotMatch(xml,/Joanna|Generative/);
+    if(xml.includes("<Gather")) assert.match(xml,/<Gather[^>]*language="en-US"/);
+  }
+  assert.match(say("<&>"),/&lt;&amp;&gt;/);
 });

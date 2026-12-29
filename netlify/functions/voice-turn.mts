@@ -7,6 +7,18 @@ import {
   applyVoicePatch,
   fallbackVoiceTurn,
   fixedScopeAnswer,
+  explicitVoiceService,
+  explicitServiceChange,
+  voiceMenuDigit,
+  normalizeVoiceSpeech,
+  hvacQuoteRequest,
+  quoteOnlyService,
+  quoteOnlyServiceMessage,
+  namedVoicePromotion,
+  residentialMoveReference,
+  officePromoMessage,
+  promotionService,
+  voicePatchHasSignal,
   unsupportedVoiceScope,
   money,
   newVoiceCall,
@@ -72,7 +84,7 @@ export default async (req: Request, _context: Context) => {
     const route=xml.includes("<Number>"+JAMES_COMMERCIAL_NUMBER+"</Number>")?"james":xml.includes("<Number>"+SHACOLE_NUMBER+"</Number>")?"office":undefined;
     capture(route); await store.delete(callSid).catch(()=>undefined); return response;
   };
-  const utterance = String(params.get("SpeechResult") || params.get("Digits") || "").trim();
+  const utterance = normalizeVoiceSpeech(String(params.get("SpeechResult") || params.get("Digits") || "").trim());
   if (state.pendingJobId && state.pendingDepositCents) {
     if (likelyHumanRequest(utterance) || utterance === "2") {
       return finishCall(twiml(transfer(SHACOLE_NUMBER, "I will connect you with the DCA office for live support."))
@@ -100,7 +112,7 @@ export default async (req: Request, _context: Context) => {
     await store.setJSON(callSid, state);
     return twiml(
       `${gatherPayment(
-        "I do not see the deposit yet. Please complete the secure payment link in your text messages, then press 1. Press 2 for the DCA office."
+        "I do not see the deposit yet. Please complete the secure payment link in your text messages, then say payment complete, or say office for live support."
       )}<Redirect method="POST">/api/voice/turn</Redirect>`
     );
   }
@@ -116,6 +128,8 @@ export default async (req: Request, _context: Context) => {
   }
 
   if (likelyCommercialRequest(utterance)) {
+    const detail=explicitVoiceService(utterance);
+    state=applyVoicePatch(state,{service:detail || "commercial"},new Date(),utterance);
     return finishCall(twiml(
         transfer(
           JAMES_COMMERCIAL_NUMBER,
@@ -130,6 +144,24 @@ export default async (req: Request, _context: Context) => {
     );
   }
 
+  const menuChoice=!state.service && params.get("Digits") ? voiceMenuDigit(params.get("Digits")!) : null;
+  if(menuChoice==="office")return finishCall(twiml(transfer(SHACOLE_NUMBER,"Certainly. I will connect you with the DCA office.")));
+  if(hvacQuoteRequest(utterance) || menuChoice==="hvac") {
+    state=applyVoicePatch(state,{service:"hvac"},new Date(),utterance);
+    return finishCall(twiml(transfer(SHACOLE_NUMBER,"We can help with HVAC tune-ups, maintenance and repair requests. The office will confirm the scope, technician availability and quote. I will connect you now.")));
+  }
+  const residentialMove=residentialMoveReference(utterance);
+  if(residentialMove){state={...applyVoicePatch(state,{service:"move"},new Date(),utterance),quoteOnly:true,confirmed:false};return finishCall(twiml(transfer(SHACOLE_NUMBER,residentialMove+" The office will verify the scope and availability before booking.")));}
+  const offer=namedVoicePromotion(utterance);
+  if(offer) {
+    state={...applyVoicePatch(state,{service:promotionService(offer)},new Date(),utterance),promotionCode:offer.code,quoteOnly:true,confirmed:false};
+    return finishCall(twiml(transfer(SHACOLE_NUMBER,officePromoMessage(offer))));
+  }
+  const serviceRequest=explicitVoiceService(utterance);
+  if(serviceRequest && quoteOnlyService(serviceRequest)) {
+    state={...applyVoicePatch(state,{service:serviceRequest},new Date(),utterance),quoteOnly:true,confirmed:false};
+    return finishCall(twiml(transfer(SHACOLE_NUMBER,quoteOnlyServiceMessage(serviceRequest))));
+  }
   const scopeQuestion = nextVoiceQuestion(state);
   if (unsupportedVoiceScope(utterance) || (scopeQuestion?.startsWith("Is this one") && /^(?:no|nope|not sure|unsure|unknown)\b/i.test(utterance))) {
     return finishCall(twiml(transfer(SHACOLE_NUMBER, "This request needs an office quote. I will connect you with live support.")));
@@ -137,7 +169,9 @@ export default async (req: Request, _context: Context) => {
   const currentQuestion = scopeQuestion || "Please confirm the booking details.";
   let patch;
   try {
-    if(fixedScopeAnswer(state,utterance)) patch = {};
+    const recognized = menuChoice || explicitServiceChange(state,utterance) || ((!state.service || !state.customerName) ? explicitVoiceService(utterance) : null);
+    if(recognized) patch={service:recognized};
+    else if(fixedScopeAnswer(state,utterance)) patch = {};
     else patch = await extractVoiceTurn({
       state,
       utterance,
@@ -147,12 +181,13 @@ export default async (req: Request, _context: Context) => {
   } catch (error) {
     console.error("voice-turn AI extraction failed", error);
     patch = fallbackVoiceTurn(state, utterance, atlantaToday());
-    if (Object.keys(patch).length === 0 && !fixedScopeAnswer(state,utterance) && !(state.service==="duct" && !state.promotionCode)) {
-      await store.setJSON(callSid, state);
-      return twiml(
-        `${gather(`I am sorry, I did not understand that answer. ${currentQuestion}`)}<Redirect method="POST">/api/voice/turn</Redirect>`
-      );
-    }
+  }
+  if(!voicePatchHasSignal(patch) && !fixedScopeAnswer(state,utterance) && !(state.service==="duct" && !state.promotionCode && /\b(?:sanitizer|dryer vent)\b/i.test(utterance))){
+    state.emptyTurns+=1;
+    state.updatedAt=new Date().toISOString();
+    if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I want to make sure I understand your request. I will connect you with our office now.")));
+    await store.setJSON(callSid,state);
+    return twiml(`${gather("I am sorry, I did not understand. Please tell me what you need. "+currentQuestion)}<Redirect method="POST">/api/voice/turn</Redirect>`);
   }
 
   if (patch.wantsToEnd) {
@@ -178,6 +213,10 @@ export default async (req: Request, _context: Context) => {
   if (!wasFinalConfirmation) patch.confirmed = false;
   state = applyVoicePatch(state, patch, new Date(), utterance);
   capture();
+  if(state.petTreatment || quoteOnlyService(state.service)){
+    state={...state,quoteOnly:true,confirmed:false};
+    return finishCall(twiml(transfer(SHACOLE_NUMBER,quoteOnlyServiceMessage(state.petTreatment?"pet_odor":state.service!))));
+  }
 
   if (state.turn >= 12) {
     return finishCall(twiml(transfer(SHACOLE_NUMBER, "I want to make sure this is handled correctly. I will connect you with the DCA office for live support."))
@@ -207,7 +246,7 @@ export default async (req: Request, _context: Context) => {
           `The planning total is ${money(booked.quote.totalCents)}, and the required 20 percent deposit is ${money(
             booked.quote.depositCents
           )}. A secure payment link was submitted by text to the phone you are calling from. ` +
-          `Open the text and pay the deposit now. When you finish, press 1. Press 2 for the DCA office. ` +
+          `Open the text and pay the deposit now. When you finish, say payment complete. You can also say office for live support. ` +
           `After payment, the office will contact you to confirm the appointment time.`;
         return twiml(`${gatherPayment(spoken)}<Redirect method="POST">/api/voice/turn</Redirect>`);
       }

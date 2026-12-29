@@ -1,4 +1,4 @@
-import { promotionByCode, type Promotion } from "./promotions.ts";
+import { PROMOTIONS, promotionByCode, type Promotion } from "./promotions.ts";
 
 export const DCA_BUSINESS_NUMBER = "+14704853123";
 export const SHACOLE_NUMBER = "+14047033704";
@@ -7,7 +7,7 @@ export const ENVMT_CENTS = 2500;
 export const PET_TREATMENT_CENTS = 6500;
 export const DEPOSIT_PERCENT = 20;
 
-export type VoiceService = "carpet" | "duct" | "dryer" | "upholstery" | "move";
+export type VoiceService = "carpet" | "duct" | "dryer" | "upholstery" | "move" | "hvac" | "rug" | "mattress" | "tile" | "hard_floor" | "luxury_furniture" | "pet_odor" | "mold" | "water_extraction" | "restoration" | "commercial" | "combo" | "treatment";
 export type ArrivalWindow = "morning" | "afternoon" | "late_afternoon";
 
 export interface VoiceCallState {
@@ -100,6 +100,97 @@ function fallbackDate(value: string, today: string): string | null {
   return parsed.toISOString().slice(0, 10);
 }
 
+/** Normalize common speech-recognition renderings rather than inventing a service. */
+export function normalizeVoiceSpeech(utterance:string):string {
+  return utterance.replace(/\b(?:drier|dry[ -]?er|driver)\s*[- ]?\s*vents?\b/gi,"dryer vent")
+    .replace(/\bdryervents?\b/gi,"dryer vent")
+    .replace(/\b(?:h\s*[-. ]\s*v\s*[-. ]\s*a\s*[-. ]\s*c|h vac)\b/gi,"HVAC");
+}
+export function hvacQuoteRequest(utterance:string):boolean {
+  const words=normalizeVoiceSpeech(utterance);
+  return /^\s*(?:maintenance|hvac|a\/c|air conditioning)\s*[.!]?\s*$/i.test(words) || /\b(?:tune[ -]?ups?|preventive maintenance|system maintenance|hvac maintenance|ac maintenance|a\/c maintenance|air condition(?:er|ing) maintenance|refrigerant|coolant|recharge)\b/i.test(words) ||
+    /\b(?:hvac|a\/c|air conditioner|air conditioning|heating system|furnace|heat pump)\b.*\b(?:repair|maintenance|service|not working)\b/i.test(words);
+}
+export function explicitVoiceService(utterance:string):VoiceService|null {
+  const words=normalizeVoiceSpeech(utterance).toLowerCase();
+  if (/\b(?:no|not|without|instead|or|compare|difference)\b/.test(words)) return null;
+  if (hvacQuoteRequest(words)) return "hvac";
+  if (/\b(?:water damage|water extraction|flood(?:ed|ing)?|wet vac|water removal)\b/.test(words)) return "water_extraction";
+  if (/\b(?:mold|mould|mildew remediation)\b/.test(words)) return "mold";
+  if (/\b(?:restoration|restore|carpet repair)\b/.test(words)) return "restoration";
+  if (/\b(?:luxury|designer|specialty fabric|silk furniture)\b/.test(words)) return "luxury_furniture";
+  if (/\b(?:mattress(?:es)?|bed cleaning)\b/.test(words)) return "mattress";
+  if (/\b(?:tile|grout)\b/.test(words)) return "tile";
+  if (/\b(?:hard[ -]?floors?|hardwood|laminate|vinyl|lvp|wood floor)\b/.test(words)) return "hard_floor";
+  if (/\b(?:rug|rugs)\b/.test(words)) return "rug";
+  if (/\b(?:pet urine|pet odor|pet treatment|enzyme|odor removal|odor remediation|deodorizer)\b/.test(words) && !/\b(?:carpet|rooms?)\b/.test(words)) return "pet_odor";
+  if (/\b(?:sanitizer|sanitizing|antimicrobial|heavy.soil)\b/.test(words) && !/\b(?:ducts?|carpet|rooms?)\b/.test(words)) return "treatment";
+  if (/\b(?:carpet|rooms?)\b/.test(words) && /\b(?:air ducts?|ducts?)\b/.test(words)) return "combo";
+  if (/\b(?:carpet|rug|rooms?)\b/.test(words)) return "carpet";
+  if (/\b(?:air ducts?|ducts?)\b/.test(words)) return "duct";
+  if (/\bdryer vent\b|\b(?:dryer lint|lint vent)\b/.test(words)) return "dryer";
+  if (/\b(?:upholstery|couch|sofa|furniture|chair)\b/.test(words)) return "upholstery";
+  if (/\b(?:move[ -]?(?:in|out)|moving|turnover)\b/.test(words)) return "move";
+  return null;
+}
+
+const QUOTE_ONLY_LABELS:Partial<Record<VoiceService,string>>={
+  upholstery:"upholstery cleaning", move:"move-in, move-out or vacant-unit turnover cleaning", hvac:"HVAC repair, tune-ups, maintenance and refrigerant service",
+  rug:"area rug cleaning", mattress:"mattress cleaning", tile:"tile and grout cleaning", hard_floor:"hard floor cleaning",
+  luxury_furniture:"luxury or specialty furniture cleaning", pet_odor:"pet stain and odor treatment", mold:"mold remediation or treatment",
+  water_extraction:"water damage cleanup and extraction", restoration:"restoration", commercial:"commercial and property-management cleaning",
+  combo:"combined carpet and air duct cleaning", treatment:"specialty cleaning treatments"
+};
+export function quoteOnlyService(service:VoiceService|null):boolean{return Boolean(service && QUOTE_ONLY_LABELS[service]);}
+export function quoteOnlyServiceMessage(service:VoiceService):string{
+  return `I can help with your request for ${QUOTE_ONLY_LABELS[service]||"specialty cleaning"}. The DCA office will review the scope, service availability and price. I will connect you now.`;
+}
+/** A promotion explicitly named by code or unambiguous package label; no model-selected price. */
+export function namedVoicePromotion(utterance:string):Promotion|null{
+  const words=normalizeVoiceSpeech(utterance).toLowerCase();
+  if(/\b(?:or|versus|compare|difference|not|without|no)\b/.test(words) || unsupportedVoiceScope(utterance))return null;
+  const explicit=PROMOTIONS.filter(p=>new RegExp("\\b"+p.code.toLowerCase().replace(/([a-z])([0-9])/g,"$1\\s*$2")+"\\b").test(words));
+  if(explicit.length===1)return explicit[0];
+  if(explicit.length>1)return null;
+  const patterns:[RegExp,string][]=[
+    [/\b(?:five|5)[ -]+(?:rooms?|areas?)\b.*\bdeep\b.*\b(?:pet|enzyme)\b/,"FIVEPET"],
+    [/\b(?:five|5)[ -]+(?:rooms?|areas?)\b.*\bdeep\b/,"FIVEDEEP"],
+    [/\b(?:sofa|couch)\b.*\bloveseat\b.*\bchair\b/,"UPHOLSTERY199"],
+    [/\bessential clean\b/,"MOVE249"],[/\bcomplete turnover\b/,"MOVE599"],
+    [/\b(?:vacant|turnover)\b.*\bdeep clean\b/,"MOVE399"],
+    [/\b(?:monday[ -]+wednesday|monday through wednesday)\b.*\b(?:air ducts?|vents?)\b/,"VENTS199"],
+    [/\bwhole[ -]system air duct cleaning\b/,"DUCT299"],
+    [/\bcarpet\b.*\b(?:air ducts?|ducts?)\b.*\bcombo\b/,"COMBO498"]
+  ];
+  const hit=patterns.find(([pattern])=>pattern.test(words));
+  return hit ? promotionByCode(hit[1]):null;
+}
+export function residentialMoveReference(utterance:string):string|null {
+  const words=utterance.toLowerCase();
+  if(/\b(?:vacant|turnover|or|versus|compare|no|not)\b/.test(words) || !/\b(?:move[ -]?(?:in|out)|moving)\b/.test(words))return null;
+  if(/\bbasic\b.*\brefresh\b/.test(words))return "The residential Basic Refresh lists $199.99 before the $25 environmental fee, or $224.99 for the covered scope. It includes surfaces, kitchen and bathroom cleaning, floors, dusting and high-touch sanitation.";
+  if(/\b(?:residential|home)\b.*\bdeep clean\b/.test(words))return "The residential Deep Clean lists $549.99 before the $25 environmental fee, or $574.99 for the covered scope. It includes the basic cleaning, three carpet areas, one vent-only HVAC system up to ten vents; furnace cleaning is extra.";
+  if(/\bcomplete home\b/.test(words))return "The residential Complete Home package lists $899.99 before the $25 environmental fee, or $924.99 for the covered scope. It includes five carpet areas and two HVAC systems up to ten vents each with furnace cleaning, but not repairs or mold treatment.";
+  return null;
+}
+export function officePromoMessage(promotion:Promotion):string{
+  return `${promotion.name} is a published offer. ${promotion.summary} The planning total for exactly that covered scope is ${money(Math.round(promotion.price*100)+ENVMT_CENTS)}, including the environmental fee. It cannot be combined with another offer. The DCA office will verify eligibility, scope and availability before booking. I will connect you now.`;
+}
+export function voicePatchHasSignal(patch:VoiceTurnPatch):boolean {return Object.entries(patch).some(([key,value])=>value!==null && value!==undefined && value!=="" && (typeof value!=="boolean" || value || key==="petTreatment"));}
+export function promotionService(promotion:Promotion):VoiceService{return promotion.kind==="combo"?"combo":promotion.kind;}
+
+export function voiceMenuDigit(digit:string):VoiceService|"office"|null {
+  return ({"0":"office","1":"carpet","2":"duct","3":"dryer","4":"upholstery","5":"move","6":"hvac"} as const)[digit as "0"|"1"|"2"|"3"|"4"|"5"|"6"] || null;
+}
+export function explicitServiceChange(state:VoiceCallState,utterance:string):VoiceService|null {
+  if(!state.service) return explicitVoiceService(utterance);
+  const text=normalizeVoiceSpeech(utterance);
+  if(!/\b(?:dryer vent|air duct cleaning|carpet cleaning|upholstery cleaning|move[ -]?(?:in|out)|hvac tune[ -]?up|hvac maintenance)\b/i.test(text))return null;
+  const service=explicitVoiceService(text);
+  if(service==="dryer" && (state.service==="carpet" || state.service==="duct") && /\b(?:with|plus|add|including|and)\s+(?:a |the |one )?dryer vent\b/i.test(text)) return null;
+  return service && service!==state.service ? service : null;
+}
+
 /**
  * Keeps the guided booking interview usable during a temporary AI/API outage.
  * This intentionally handles only the answer expected at the current step.
@@ -109,7 +200,7 @@ export function fallbackVoiceTurn(
   utterance: string,
   today: string
 ): VoiceTurnPatch {
-  const raw = clean(utterance, 240);
+  const raw = clean(normalizeVoiceSpeech(utterance), 240);
   const lower = raw.toLowerCase();
   if (!raw) return {};
   if (/\b(goodbye|hang up|never mind|cancel this call|no service)\b/.test(lower)) return { wantsToEnd: true };
@@ -118,6 +209,7 @@ export function fallbackVoiceTurn(
   }
   if (/\b(person|human|representative|manager|office|live support|shacole)\b/.test(lower)) return { wantsHuman: true };
 
+  if ((!state.service || !state.customerName) && explicitVoiceService(raw)) return {service:explicitVoiceService(raw)};
   if (!state.customerName) {
     const name = raw.replace(/^(?:my name is|this is|i am|i'm)\s+/i, "").replace(/[^a-z .'-]/gi, "").trim();
     return name.length >= 2 ? { customerName: name } : {};
@@ -225,7 +317,7 @@ export function unsupportedVoiceScope(utterance:string): boolean {
   return /\b(?:repair(?:s|ing)?|recharge|refrigerant|coolant|mold|flood|water damage|roof|inaccessible|blocked access|heavy buildup|multiple|(?:two|three|four|five|[2-9]|\d{2,})\s+(?:hvac\s+)?(?:systems?|units?|dryer vents?))\b/i.test(utterance);
 }
 function spokenFixedOffer(utterance:string): "DUCT349"|"DUCTDRY525"|"DRYER175"|null {
-  const words=utterance.toLowerCase();
+  const words=normalizeVoiceSpeech(utterance).toLowerCase();
   if (/\b(?:or|versus|compare|difference|not|without|no)\b/.test(words)) return null;
   const duct=/\b(?:air ducts?|ducts?|duct349|ductdry525)\b/.test(words);
   const dryer=/\b(?:dryer[ -]+vent|ductdry525|dryer175)\b/.test(words);
@@ -252,8 +344,8 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   const next = { ...state, turn: state.turn + 1, updatedAt: now.toISOString(), emptyTurns: 0 };
   const name = clean(patch.customerName, 120);
   if (name) next.customerName = name;
-  if (["carpet", "duct", "dryer", "upholstery", "move"].includes(String(patch.service))) {
-    if (next.service !== patch.service) next.promotionCode = null;
+  if ((["carpet", "duct", "dryer"].includes(String(patch.service)) || quoteOnlyService(patch.service || null))) {
+    if (next.service !== patch.service) {next.promotionCode=null;next.carpetAreas=null;next.petTreatment=null;next.requestedFiveRoomOffer=null;next.unverifiedDryerBundle=false;next.fixedScopeConfirmed=false;}
     next.service = patch.service as VoiceService;
   }
   const code = clean(patch.promotionCode, 30).toUpperCase();
@@ -272,8 +364,8 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   }
   if (patch.confirmed === true) next.confirmed = true;
 
-  const requested = spokenFiveRoomOffer(utterance, state.service === "carpet" ? state.service : next.service, next.carpetAreas);
-  const lower = utterance.toLowerCase();
+  const requested = spokenFiveRoomOffer(normalizeVoiceSpeech(utterance), state.service === "carpet" ? state.service : next.service, next.carpetAreas);
+  const lower = normalizeVoiceSpeech(utterance).toLowerCase();
   if (requested) next.unverifiedDryerBundle = false;
   else if (next.service === "carpet" && /\bdryer[\s-]+vent\b/.test(lower)) {
     next.unverifiedDryerBundle = !/\b(?:no|without|skip|not)\s+(?:the\s+)?dryer[\s-]+vent\b/.test(lower);
@@ -286,7 +378,7 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
     next.requestedFiveRoomOffer = null;
   }
 
-  if (unsupportedVoiceScope(utterance) || next.service === "move") next.quoteOnly = true;
+  if (unsupportedVoiceScope(utterance) || quoteOnlyService(next.service)) next.quoteOnly = true;
   const fixedOffer = spokenFixedOffer(utterance);
   if (fixedOffer && !requested && next.service !== "carpet") {
     next.service = fixedOffer === "DRYER175" ? "dryer" : "duct";
@@ -320,13 +412,13 @@ export function carpetPromotionFor(areas: number): Promotion | null {
 
 export function defaultPromotionFor(service: VoiceService | null): Promotion | null {
   if (service === "dryer") return DRYER_PROMOTION;
-  if (service === "upholstery") return promotionByCode("UPHOLSTERY199");
+
 
   return null;
 }
 
 export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
-  if (state.quoteOnly || state.service === "move") return null;
+  if (state.quoteOnly || quoteOnlyService(state.service)) return null;
   const promotion = state.promotionCode
     ? voicePromotion(state.promotionCode)
     : defaultPromotionFor(state.service);
@@ -370,11 +462,9 @@ export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
 }
 
 export function nextVoiceQuestion(state: VoiceCallState): string | null {
-  if (state.quoteOnly || state.service==="move") return null;
+  if (state.quoteOnly || quoteOnlyService(state.service)) return null;
+  if (!state.service) return "Which service do you need? Just tell me what you need in your own words. We help with carpet cleaning, air duct cleaning, dryer vent cleaning, upholstery, rugs, mattresses, floor care, move-out cleaning, HVAC and other specialty requests.";
   if (!state.customerName) return "May I have your first and last name?";
-  if (!state.service) {
-    return "Which service do you need: carpet cleaning, air duct cleaning, dryer vent cleaning, upholstery cleaning, or move-in or move-out cleaning?";
-  }
   if (state.service === "carpet" && !state.carpetAreas) {
     return "How many carpeted rooms or areas need cleaning? A large master bedroom counts as two areas.";
   }
@@ -469,7 +559,7 @@ export function stateIsBookable(state: VoiceCallState): boolean {
 }
 
 export function modelExtractionInstructions(today: string): string {
-  return `You extract booking details from one caller utterance for DCA Cleaning Solutions. Today is ${today} in Atlanta, Georgia. Return only the required JSON. Never invent a field. Convert a clearly stated appointment date to YYYY-MM-DD. Map morning, afternoon, and late afternoon to the allowed values. Treat a five-room carpet plus dryer vent request as carpet. Map carpet or rug cleaning to carpet, standalone dryer vent cleaning to dryer, air duct cleaning to duct; never map HVAC repair to cleaning. Map couch or furniture cleaning to upholstery, and turnover or moving cleaning to move. Recognize published codes CARPET119, FIVESTEAM, FIVEDRY229, CARPET199, CARPET350, DUCT349, DUCTDRY525, DRYER175, UPHOLSTERY199, MOVE249, MOVE399, MOVE599, and COMBO498. Set wantsCommercial for every commercial-service call or commercial quote, including apartments, property management, facilities, office buildings, churches, hotels, restaurants, schools, warehouses, and retail stores. Set wantsHuman when the caller asks for a person, Shacole, a manager, a complaint, a refund, or an emergency; do not set wantsHuman solely because the request is commercial. Set wantsToEnd only when the caller clearly declines service or asks to end. Set confirmed true only when the caller clearly confirms the full summary. A plain yes can confirm only when the current question is the final booking confirmation.`;
+  return `You extract booking details from one caller utterance for DCA Cleaning Solutions. Today is ${today} in Atlanta, Georgia. Return only the required JSON. Never invent a field. Convert a clearly stated appointment date to YYYY-MM-DD. Map morning, afternoon, and late afternoon to the allowed values. Treat a five-room carpet plus dryer vent request as carpet. Map carpet or rug cleaning to carpet, standalone dryer vent cleaning to dryer, air duct cleaning to duct; map HVAC tune-up, maintenance and repair to hvac, never to cleaning. Map couch or furniture cleaning to upholstery, and turnover or moving cleaning to move. Recognize published codes CARPET119, FIVESTEAM, FIVEDRY229, CARPET199, CARPET350, DUCT349, DUCTDRY525, DRYER175, UPHOLSTERY199, MOVE249, MOVE399, MOVE599, and COMBO498. Set wantsCommercial for every commercial-service call or commercial quote, including apartments, property management, facilities, office buildings, churches, hotels, restaurants, schools, warehouses, and retail stores. Set wantsHuman when the caller asks for a person, Shacole, a manager, a complaint, a refund, or an emergency; do not set wantsHuman solely because the request is commercial. Set wantsToEnd only when the caller clearly declines service or asks to end. Set confirmed true only when the caller clearly confirms the full summary. A plain yes can confirm only when the current question is the final booking confirmation.`;
 }
 
 export const voicePatchSchema = {
@@ -477,7 +567,7 @@ export const voicePatchSchema = {
   additionalProperties: false,
   properties: {
     customerName: { type: ["string", "null"] },
-    service: { type: ["string", "null"], enum: ["carpet", "duct", "dryer", "upholstery", "move", null] },
+    service: { type: ["string", "null"], enum: ["carpet", "duct", "dryer", "upholstery", "move", "hvac", null] },
     promotionCode: { type: ["string", "null"] },
     carpetAreas: { type: ["integer", "null"] },
     petTreatment: { type: ["boolean", "null"] },
