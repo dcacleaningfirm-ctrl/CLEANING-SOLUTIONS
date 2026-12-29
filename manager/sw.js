@@ -7,7 +7,7 @@
  *
  * Bump VERSION to push a new shell to every installed phone.
  */
-var VERSION = "dca-manager-v46-office-tasks-signed-acquisition";
+var VERSION = "dca-manager-v47-remote-estimate-gate";
 var SHELL = [
   "/manager/",
   "/manager/manager.css",

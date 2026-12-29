@@ -6,6 +6,8 @@ import {newVoiceCall,applyVoicePatch,nextVoiceQuestion,appointmentTime,appointme
 import {contactReviewQuestion,applyContactReview} from "../lib/voice-cart.ts";
 test("exact preferred time precedes location; arbitrary starts and minutes are not silently rounded",()=>{
  let s=applyVoicePatch(newVoiceCall("CA-local",""),{customerName:"James Test",service:"carpet",carpetAreas:5,petTreatment:false});
+ assert.match(nextVoiceQuestion(s)||"",/ready to book/);
+ s={...s,bookingIntentConfirmed:true};
  assert.match(nextVoiceQuestion(s)||"",/specific date/);
  s=applyVoicePatch(s,{requestedDate:"2027-01-05",requestedWindow:"morning"},new Date(),"January 5 at 10:15 AM");
  assert.equal(s.requestedWindow,"morning");assert.equal(s.requestedMinute,615);assert.equal(s.preferredTimeText,"10:15 AM");

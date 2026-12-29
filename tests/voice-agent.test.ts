@@ -94,7 +94,7 @@ test("pet treatment, ENVMT, and the 20 percent deposit are calculated together",
   assert.equal(quote?.totalCents, 20_900);
   assert.equal(quote?.depositCents, 4_180);
   assert.equal(stateIsBookable(state), false);
-  assert.equal(stateIsBookable({...applyVoicePatch(state, { confirmed: true }),zipConfirmed:true,streetNumberConfirmed:true}), true);
+  assert.equal(stateIsBookable({...applyVoicePatch(state, { confirmed: true }),zipConfirmed:true,streetNumberConfirmed:true,bookingIntentConfirmed:true}), true);
 });
 
 test("Atlanta appointment windows convert correctly across daylight saving time", () => {
@@ -242,7 +242,7 @@ test("standalone dryer and duct offers use exact catalog, and confirmed safe sco
     s=applyVoicePatch(s,{},new Date(),"yes");
     assert.equal(s.fixedScopeConfirmed,true);
     assert.equal(stateIsBookable(s),false);
-    s={...applyVoicePatch(s,{confirmed:true}),zipConfirmed:true,streetNumberConfirmed:true};
+    s={...applyVoicePatch(s,{confirmed:true}),zipConfirmed:true,streetNumberConfirmed:true,bookingIntentConfirmed:true};
     assert.equal(stateIsBookable(s),true);
   }
 });

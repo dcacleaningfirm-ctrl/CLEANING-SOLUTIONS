@@ -31,6 +31,11 @@ export interface VoiceCallState {
   bedroomCount?: number;
   fixedScopeConfirmed?: boolean;
   quoteOnly?: boolean;
+  estimateOnly?: boolean;
+  estimateScope?: string;
+  estimateScopeCollected?: boolean;
+  bookingIntentConfirmed?: boolean;
+  bookingIntentUnclear?: number;
   cartServices?: VoiceService[];
   cartReviewPending?: boolean;
   cartUncertain?: boolean;
@@ -475,6 +480,7 @@ export function applyVoicePatch(state: VoiceCallState, patch: VoiceTurnPatch, no
   }
   if (next.service !== state.service || next.promotionCode !== state.promotionCode || next.carpetAreas !== state.carpetAreas) next.fixedScopeConfirmed = false;
   else if (fixedScopeAnswer(state,utterance)) {next.fixedScopeConfirmed = true; next.confirmed=false;}
+  if(next.service!==state.service||next.promotionCode!==state.promotionCode||next.carpetAreas!==state.carpetAreas||next.petTreatment!==state.petTreatment||next.dryerPlacement!==state.dryerPlacement)next.bookingIntentConfirmed=false;
   // A change to the service or quoted scope needs another spoken confirmation.
   if (next.service !== state.service || next.promotionCode !== state.promotionCode ||
       next.carpetAreas !== state.carpetAreas || next.petTreatment !== state.petTreatment || next.address !== state.address || next.zip !== state.zip || next.requestedDate !== state.requestedDate || next.requestedWindow !== state.requestedWindow || next.requestedMinute !== state.requestedMinute) next.confirmed = false;
@@ -565,7 +571,11 @@ export function nextVoiceQuestion(state: VoiceCallState): string | null {
   if (needsFixedScope(state) && !state.fixedScopeConfirmed) return state.service==="duct"
     ? "Is this one residential HVAC system with safely accessible components" + (state.promotionCode==="DUCTDRY525" ? " and one standard safely accessible dryer vent" : "") + ", with no repair, mold treatment or unusual access required? Please say yes or no."
     : "Is this one standard safely accessible dryer vent"+(state.promotionCode==="FIVEDRY229"?" and no more than five standard carpeted areas, counting a large master bedroom as two areas":"")+", with no repair, parts or unusual access required? Please say yes or no.";
-  if (!state.requestedDate) return "What specific date would you prefer for your appointment?";
+  if (!state.bookingIntentConfirmed) {
+    const price=quoteForVoiceState(state);
+    return "Are you ready to book the actual service"+(price?" at the planning total of "+money(price.totalCents)+", with a 20 percent deposit of "+money(price.depositCents):"")+", or do you only need a remote estimate? Please say book service or estimate only.";
+  }
+  if (!state.requestedDate) return "What specific date would you prefer for your appointment?"
   if (!state.requestedWindow) {
     return (state.preferredTimeText?"I noted your preferred time of "+state.preferredTimeText+". ":"")+"What time would you prefer? Please say a specific time during our 9 AM to 6 PM service day. I will check whether enough time is available for your services.";
   }
@@ -642,10 +652,10 @@ export function stateIsBookable(state: VoiceCallState): boolean {
       state.address && state.streetNumberConfirmed===true &&
       state.requestedDate &&
       state.requestedWindow &&
-      state.confirmed &&
+      state.confirmed && state.bookingIntentConfirmed===true &&
       (state.service!=="dryer"||state.dryerPlacement==="standalone") &&
       (!needsFixedScope(state) || state.fixedScopeConfirmed) &&
-      !state.quoteOnly &&
+      !state.quoteOnly && !state.estimateOnly &&
       quoteForVoiceState(state)
   );
 }

@@ -40,6 +40,7 @@ export function activityDetails(state:VoiceCallState):Record<string,unknown> {
   if(state.callbackConfirmed)details.callbackConfirmed=true;
   if(state.callbackPhone)details.callbackPhone=state.callbackPhone;
   if(state.reportedSource)details.reportedSource=state.reportedSource;
+  if(state.estimateOnly){details.estimateOnly=true;if(state.estimateScope)details.estimateScope=state.estimateScope.slice(0,200);}
   if(state.zip && /^\d{5}$/.test(state.zip))details.zip=state.zip;
   if(state.requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(state.requestedDate))details.requestedDate=state.requestedDate;
   if(state.requestedWindow)details.requestedWindow=state.requestedWindow;

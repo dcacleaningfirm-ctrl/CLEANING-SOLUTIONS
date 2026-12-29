@@ -1376,6 +1376,8 @@
           if(details.zip)pieces.push("ZIP: "+details.zip);
           if(details.callbackConfirmed)pieces.push("Caller confirmed callback number");
           if(details.callbackPhone)pieces.push("Alternate callback (unverified): "+details.callbackPhone);
+          if(details.estimateOnly)pieces.push("Remote estimate only — no service appointment or deposit");
+          if(details.estimateScope)pieces.push("Estimate scope: "+details.estimateScope);
           if(details.reportedSource)pieces.push("Caller-reported source: "+details.reportedSource);
           if(details.requestedDate)pieces.push("Preferred date: "+details.requestedDate);
           if(details.preferredTime)pieces.push("Preferred time (caller reported): "+details.preferredTime);
@@ -2061,13 +2063,16 @@
         (l.isTest
           ? '<p class="hint warn">This request is labelled as a test. Book it only if you mean to.</p>'
           : "") +
+        '<div class="card"><p class="hint">Residential quotes stay in Leads until the customer accepts an itemized price. Request property photos and service scope before quoting remotely. Commercial site assessments require separate office review in Office Tasks; do not create a cleaning job for an estimate.</p><label class="field"><span><input type="checkbox" id="cv-service-accepted" /> Customer accepted the scope and total and asked to schedule the actual service, not an estimate visit.</span></label></div>' +
         '<p class="hint">Booking creates the job and moves the request to Scheduled. No card is ' +
         "charged here — payment is taken from the job when the work is done.</p>",
       function () {
         var when = instantFrom(val("cv-date"), val("cv-time"));
         if (!val("cv-service")) throw new Error("Say what is being booked");
         if (!when) throw new Error("Pick both a date and an arrival time");
+        if (!document.getElementById("cv-service-accepted").checked) throw new Error("Confirm actual service and price acceptance. Estimate-only requests stay in Leads.");
         var body = {
+          serviceAccepted:true,
           serviceType: val("cv-service"),
           scheduledFor: when.toISOString(),
           durationMinutes: Number(val("cv-duration")),
@@ -2086,6 +2091,7 @@
         return convertLead(l.id, body);
       }
     );
+    ["cv-service","cv-price","cv-date","cv-time","cv-address"].forEach(function(id){var field=document.getElementById(id);if(field)field.addEventListener("input",function(){var accepted=document.getElementById("cv-service-accepted");if(accepted)accepted.checked=false;});});
   }
 
   function convertLead(id, body) {
@@ -6712,6 +6718,7 @@
       "</section>" +
 
       '<section class="booking-step" id="bk-step-confirm"><h3 class="step-title"><span>4</span>Confirm it with the customer</h3>' +
+      '<p class="hint">Residential estimates are remote: collect service scope, contact, ZIP and optional photos in Leads. Commercial site assessments are office-reviewed in Office Tasks. Only create a job after the customer accepts the itemized scope and price for actual service.</p><label class="field"><span><input type="checkbox" id="bk-service-accepted" /> Customer accepted the itemized scope and total and wants an actual service appointment.</span></label>' +
       '<div id="bk-confirm"><p class="hint">Checking what this site can send…</p></div></section>' +
 
       '<div id="bk-conflict"></div>' +
@@ -6754,6 +6761,7 @@
   }
 
   function wireBooking() {
+    ["bk-name","bk-phone","bk-email","bk-address","bk-city","bk-state","bk-zip","bk-service-type","bk-date","bk-time"].forEach(function(id){var field=document.getElementById(id);if(field)["input","change"].forEach(function(event){field.addEventListener(event,function(){var accepted=document.getElementById("bk-service-accepted");if(accepted)accepted.checked=false;});});});
     document.querySelectorAll("[data-bk-jump]").forEach(function (button) { button.addEventListener("click", function () { document.getElementById(button.dataset.bkJump).scrollIntoView({ behavior: "smooth", block: "start" }); }); });
     document.getElementById("bk-offer-search").addEventListener("input", renderBookingOffers);
     document.getElementById("bk-offer-filters").addEventListener("click", function (e) {
@@ -6928,6 +6936,7 @@
   }
 
   function renderBookingCustomer() {
+    var accepted=document.getElementById("bk-service-accepted"); if(accepted) accepted.checked=false;
     var host = document.getElementById("bk-customer");
     if (!host) return;
     var c = state.booking.customer;
@@ -7035,6 +7044,7 @@
   }
 
   function updateBookingTotal() {
+    var accepted=document.getElementById("bk-service-accepted"); if(accepted) accepted.checked=false;
     var feeInput = document.getElementById("bk-envmt");
     if (feeInput) {
       feeInput.readOnly = Boolean(state.booking.promotionCode);
@@ -7193,7 +7203,9 @@
       zip: val("bk-zip"),
       customerType: val("bk-customer-type") || "residential"
     };
+    if (!document.getElementById("bk-service-accepted").checked) throw new Error("Customer must confirm the actual service and accept the scope and total. Estimate-only requests stay in Leads.");
     var payload = {
+      serviceAccepted:true,
       customer: contact,
       serviceType: val("bk-service-type"),
       scheduledFor: when.toISOString(),
@@ -7299,6 +7311,7 @@
   // Clears the caller-specific fields but keeps the date, so a run of bookings
   // for the same day is quick to take.
   function resetBookingForm() {
+    var accepted=document.getElementById("bk-service-accepted"); if(accepted) accepted.checked=false;
     state.booking.customer = null;
     state.booking.items = [];
     state.booking.location = null;

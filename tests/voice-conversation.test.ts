@@ -44,7 +44,7 @@ test("full actual handler advances one bundled booking through contact, exact ti
  reply=await sim.say("No, that's all.");assert.match(reply,/first and last name/);
  reply=await sim.say("James Test");assert.match(reply,/pet enzyme/);
  reply=await sim.say("No");assert.match(reply,/standard safely accessible dryer vent/);
- reply=await sim.say("Yes");assert.match(reply,/specific date/);
+ reply=await sim.say("Yes");assert.match(reply,/ready to book/);reply=await sim.say("book service");assert.match(reply,/specific date/);
  reply=await sim.say("tomorrow");assert.match(reply,/What time/);
  reply=await sim.say("10:15 AM");assert.match(reply,/ZIP code/);
  reply=await sim.say("30303");assert.match(reply,/three, zero, three, zero, three/);reply=await sim.say("yes");assert.match(reply,/street address/);
@@ -66,7 +66,7 @@ test("standalone dryer answers, ambiguous yes and repeat protection: no charge w
  reply=await sim.say("James Test");
  assert.match(reply,/standard safely accessible dryer vent/);
  reply=await sim.say("yes");assert.match(reply,/\$200\.00/);assert.match(reply,/\$40\.00/);
- reply=await sim.say("no more to add");assert.match(reply,/specific date/);
+ reply=await sim.say("no more to add");assert.match(reply,/ready to book/);reply=await sim.say("book service");assert.match(reply,/specific date/);
  assert.equal(sim.bookingCount,0);
 });
 test("same service repeats and vague patches cannot loop forever",async()=>{
@@ -158,7 +158,7 @@ test("carpet advice asks condition before any service selection and books the el
  reply=await sim.say("James Test");assert.match(reply,/How many carpeted/);
  reply=await sim.say("five rooms");assert.match(reply,/one residential address/);
  assert.equal(sim.state?.promotionCode,"FIVEDEEP");
- reply=await sim.say("yes");assert.match(reply,/specific date/);
+ reply=await sim.say("yes");assert.match(reply,/ready to book/);reply=await sim.say("book service");assert.match(reply,/specific date/);
  reply=await sim.say("tomorrow");assert.match(reply,/What time/);
  reply=await sim.say("10:15 AM");assert.match(reply,/ZIP/);
  reply=await sim.say("30303");assert.match(reply,/three, zero, three, zero, three/);reply=await sim.say("yes");assert.match(reply,/street address/);
@@ -241,7 +241,7 @@ test("compound ZIP plus FAQ in an ordinary booking advances to street then city 
  const sim=simulation();
  await sim.say("five rooms carpet cleaning");
  await sim.say("James Test");await sim.say("no");
- await sim.say("done");await sim.say("tomorrow");
+ await sim.say("done");await sim.say("book service");await sim.say("tomorrow");
  await sim.say("10:15 AM");
  let reply=await sim.say("30297, how much is pet treatment?");
  assert.equal(sim.state?.zip,"30297");assert.match(reply,/\$65/);assert.match(reply,/three, zero, two, nine, seven/);reply=await sim.say("yes");assert.match(reply,/street address/);
@@ -261,7 +261,7 @@ test("repeated state-only reply is bounded; city and ZIP mismatch never overwrit
 });
 
 test("digit-by-digit ZIP and alphanumeric street corrections require separate confirmation before booking",async()=>{
- const sim=simulation();await sim.say("five rooms carpet cleaning");await sim.say("James Test");await sim.say("no");await sim.say("done");await sim.say("tomorrow");await sim.say("10:15 AM");
+ const sim=simulation();await sim.say("five rooms carpet cleaning");await sim.say("James Test");await sim.say("no");await sim.say("done");await sim.say("book service");await sim.say("tomorrow");await sim.say("10:15 AM");
  let reply=await sim.say("three zero two nine seven");
  assert.match(reply,/three, zero, two, nine, seven/);assert.equal(sim.state?.zip,"30297");assert.equal(sim.state?.zipConfirmed,false);
  reply=await sim.say("No, three zero two nine eight");assert.equal(sim.state?.zip,"30298");assert.equal(sim.state?.zipConfirmed,false);assert.match(reply,/three, zero, two, nine, eight/);
@@ -274,9 +274,52 @@ test("digit-by-digit ZIP and alphanumeric street corrections require separate co
  reply=await sim.say("yes");assert.equal(sim.bookingCount,1);
 });
 test("rejecting ZIP without replacement asks for digits again; ambiguous confirmation does not invent a corrected number",async()=>{
- const sim=simulation();await sim.say("five rooms carpet cleaning");await sim.say("James Test");await sim.say("no");await sim.say("done");await sim.say("tomorrow");await sim.say("10:15 AM");
+ const sim=simulation();await sim.say("five rooms carpet cleaning");await sim.say("James Test");await sim.say("no");await sim.say("done");await sim.say("book service");await sim.say("tomorrow");await sim.say("10:15 AM");
  let reply=await sim.say("3 0 2 9 7");assert.equal(sim.state?.zip,"30297");assert.match(reply,/three, zero, two, nine, seven/);
  reply=await sim.say("no");assert.equal(sim.state?.zip,null);assert.match(reply,/five ZIP digits one at a time/);
  reply=await sim.say("three zero two nine eight");assert.equal(sim.state?.zip,"30298");assert.match(reply,/three, zero, two, nine, eight/);
  reply=await sim.say("maybe");assert.equal(sim.state?.zipConfirmed,false);assert.match(reply,/clear confirmation/);assert.equal(sim.bookingCount,0);
+});
+test("residential estimate request never reaches calendar or payment, captures scope and contact",async()=>{
+ const sim=simulation();
+ let reply=await sim.say("I just want an estimate for air duct cleaning");
+ assert.match(reply,/Residential estimates are prepared remotely/);assert.match(reply,/scope/);
+ reply=await sim.say("Two HVAC units and twenty vents");assert.match(reply,/first and last name/);
+ reply=await sim.say("James Test");assert.match(reply,/ZIP code/);
+ reply=await sim.say("30303");assert.match(reply,/three, zero, three, zero, three/);
+ reply=await sim.say("yes");assert.match(reply,/city/);
+ reply=await sim.say("Atlanta");assert.match(reply,/callback number/);
+ reply=await sim.say("yes");assert.match(reply,/how did you hear/);
+ reply=await sim.say("skip");assert.match(reply,/itemized remote estimate/);
+ assert.equal(sim.bookingCount,0);assert.equal(sim.calendarCount,0);assert.equal(sim.finalState?.estimateOnly,true);assert.match(sim.finalState?.estimateScope||"",/twenty vents/);
+});
+test("late estimate-only clarification prevents booking even after cart acceptance",async()=>{
+ const sim=simulation();
+ await sim.say("5 room carpet cleaning plus dryer vent cleaning");
+ await sim.say("No, that's all.");
+ const reply=await sim.say("I only need an estimate");
+ assert.match(reply,/No crew or deposit/);assert.equal(sim.state?.estimateOnly,true);
+ assert.equal(sim.bookingCount,0);assert.equal(sim.calendarCount,0);
+});
+test("generic estimate first asks for service and separate scope, not a calendar slot",async()=>{
+ const sim=simulation();let reply=await sim.say("Can I get an estimate?");
+ assert.match(reply,/remote estimate for/);reply=await sim.say("Dryer vent cleaning");assert.match(reply,/describe the scope/);
+ reply=await sim.say("One dryer vent exits the side of the house");assert.match(reply,/first and last name/);
+ assert.equal(sim.calendarCount,0);assert.equal(sim.bookingCount,0);
+});
+test("proactive price-and-intent gate does not interpret a date or plain yes as service acceptance",async()=>{
+ const sim=simulation();await sim.say("five rooms carpet cleaning");await sim.say("James Test");await sim.say("no");
+ let reply=await sim.say("done");assert.match(reply,/ready to book/);assert.match(reply,/\$184\.00/);
+ reply=await sim.say("tomorrow");assert.match(reply,/ready to book/);assert.equal(sim.calendarCount,0);assert.equal(sim.bookingCount,0);
+ reply=await sim.say("yes");assert.match(reply,/<Dial/);assert.match(reply,/No appointment or deposit/);assert.equal(sim.bookingCount,0);
+});
+test("proactive gate's estimate-only response retains collected service and never accesses calendar",async()=>{
+ const sim=simulation();await sim.say("five rooms carpet cleaning");await sim.say("James Test");await sim.say("no");
+ let reply=await sim.say("done");assert.match(reply,/ready to book/);
+ reply=await sim.say("estimate only");assert.match(reply,/Residential estimates are prepared remotely/);assert.equal(sim.state?.service,"carpet");
+ assert.equal(sim.state?.estimateOnly,true);assert.equal(sim.calendarCount,0);assert.equal(sim.bookingCount,0);
+});
+test("commercial quote bypasses residential gate and goes to the commercial office, not a cleaning booking",async()=>{
+ const sim=simulation();const reply=await sim.say("I need a commercial property quote for an office building");
+ assert.match(reply,/<Dial/);assert.match(reply,/James Alston/);assert.equal(sim.bookingCount,0);assert.equal(sim.calendarCount,0);
 });

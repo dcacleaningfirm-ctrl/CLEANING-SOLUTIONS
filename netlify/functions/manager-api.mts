@@ -1,3 +1,4 @@
+import {serviceBookingError} from "../../lib/estimate-intent.ts";
 import { createHash } from "node:crypto";
 import {callReviewStatuses} from "../../lib/voice-call-activity.js";
 import { acquisitionLabelSql, chatgptReferralSql, reviewedCallSourceSql } from "../../lib/lead-acquisition.js";
@@ -2954,12 +2955,15 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         sendConfirmation?: string[];
         promotionCode?: string;
         couponQuantities?: Record<string, unknown>;
+        serviceAccepted?: boolean;
       };
 
       const serviceType = (body.serviceType || "").trim();
       if (!serviceType) {
         return json({ error: "Choose what is being booked" }, { status: 400 });
       }
+      const estimateError=serviceBookingError({...body,serviceType});
+      if(estimateError)return json({error:estimateError},{status:400});
 
       const when = readAppointmentTime(body.scheduledFor);
       if (!when.at) return json({ error: when.error }, { status: 400 });
@@ -4152,6 +4156,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         verifiedCustomerName?: string;
         confirmNewCustomer?: boolean;
         identityChecked?: boolean;
+        serviceAccepted?: boolean;
       };
 
       const [lead] = await db.select().from(leads).where(eq(leads.id, id));
@@ -4167,6 +4172,8 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       if (!serviceType) {
         return json({ error: "Say what is being booked" }, { status: 400 });
       }
+      const estimateError=serviceBookingError({...body,serviceType});
+      if(estimateError)return json({error:estimateError},{status:400});
 
       const when = readAppointmentTime(body.scheduledFor);
       if (!when.at) return json({ error: when.error }, { status: 400 });

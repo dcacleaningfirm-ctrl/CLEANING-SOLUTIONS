@@ -1,3 +1,4 @@
+import {remoteEstimateIntent} from "./estimate-intent.ts";
 import {locationNumberQuestion,pendingLocationNumber,locationCorrectionText,standaloneStreetNumber,streetNumber} from "./voice-location-numbers.ts";
 import {
   JAMES_COMMERCIAL_NUMBER,
@@ -183,6 +184,51 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
     await store.setJSON(callSid, state);
     const retry=locationNumberQuestion(state)?("I did not hear that. "+locationNumberQuestion(state)):state.pendingDryerClarification?"I did not hear that. Did you mean dryer vent cleaning"+(cartItems(state).some(item=>item!=="dryer")?" as an add-on":"")+"? Please say yes or no.":"I did not hear that. Please say it again.";
     return twiml(`${gather(retry)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  // Estimate-only is sticky, cannot reach the calendar or deposit paths.
+  // Commercial requests retain their existing office transfer.
+  if ((state.estimateOnly || remoteEstimateIntent(utterance)) && !likelyCommercialRequest(utterance) && !likelyHumanRequest(utterance)) {
+    const wasEstimate=state.estimateOnly===true;
+    const previousService=state.service;
+    state={...state,estimateOnly:true,quoteOnly:true,confirmed:false,requestedDate:null,requestedWindow:null,requestedMinute:undefined,preferredTimeText:undefined,scheduleCheckedKey:undefined,sameDayRequested:false,existingAppointmentRequested:false,cartReviewPending:false,contactReviewPending:true,turn:state.turn+1,updatedAt:new Date().toISOString()};
+    const service=explicitVoiceService(utterance);
+    if(!state.service && service)state={...state,service,cartServices:[service]};
+    if(!wasEstimate && service)state.estimateScope=utterance.slice(0,200);
+    else if(wasEstimate && !previousService && service)state.estimateScope=utterance.slice(0,200);
+    else if(wasEstimate && state.service && !state.estimateScopeCollected){state.estimateScope=[state.estimateScope,utterance].filter(Boolean).join(" — ").slice(0,200);state.estimateScopeCollected=true;}
+    else if(wasEstimate && state.service && !state.customerName){
+      const name=spokenCallerName(state,utterance);
+      if(name)state.customerName=name;
+    }else if(wasEstimate && state.service){
+      const pending=pendingLocationNumber(state);
+      if(pending==="zip"&&finalVoiceConfirmation(utterance))state.zipConfirmed=true;
+      else if(pending==="street"&&finalVoiceConfirmation(utterance))state.streetNumberConfirmed=true;
+      else if(pending==="zip" && /^(?:no|incorrect|wrong)[.! ]*$/i.test(utterance))state={...state,zip:null,zipConfirmed:false};
+      else {const changed=applyContactReview(state,utterance);if(changed)state={...changed,estimateOnly:true,quoteOnly:true};}
+    }
+    const follow=!state.service?"What cleaning or other service would you like a remote estimate for?":!state.estimateScopeCollected?"Please describe the scope, number of rooms or systems and any special concerns.":!state.customerName?"May I have your first and last name?":contactReviewQuestion(state);
+    const policy=wasEstimate?"":"Of course. Residential estimates are prepared remotely using service details and optional property photos. No crew or deposit is being scheduled. ";
+    if(!follow)return finishCall(twiml(transfer(SHACOLE_NUMBER,"Thank you. The office will review the scope and can request property photos to prepare your itemized remote estimate. No appointment or charge has been placed.")));
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(policy+follow)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  if(!state.quoteOnly && state.cartReviewed && !state.bookingIntentConfirmed && nextVoiceQuestion(state)?.startsWith("Are you ready to book") && !likelyCommercialRequest(utterance) && !likelyHumanRequest(utterance)){
+    if(quoteForVoiceState(state) && /^(?:(?:yes[, ]+)?(?:book (?:the )?(?:actual )?service|book (?:the )?cleaning|i(?: am|'m) ready to book|ready to book|schedule (?:the )?(?:actual )?(?:service|cleaning))|(?:go ahead and book)(?: (?:the )?service)?)[.! ]*$/i.test(utterance)){
+      state={...state,bookingIntentConfirmed:true,bookingIntentUnclear:0,confirmed:false,emptyTurns:0,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      await store.setJSON(callSid,state);capture();
+      return scheduleReply(nextVoiceQuestion(state)||"Please tell me the preferred date and time for your service.");
+    }
+    const faq=voiceFaqAnswer(state,utterance);
+    if(!faq && (state.bookingIntentUnclear||0)>=1){
+      state={...state,quoteOnly:true,estimateOnly:true,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      return finishCall(twiml(transfer(SHACOLE_NUMBER,"The office can prepare your remote estimate and clarify whether you want service. No appointment or deposit has been placed.")));
+    }
+    state={...state,bookingIntentUnclear:faq?0:(state.bookingIntentUnclear||0)+1,emptyTurns:0,...(faq?{faqTurns:(state.faqTurns||0)+1}:{}),updatedAt:new Date().toISOString()};
+    if((state.faqTurns||0)>4)return finishCall(twiml(transfer(SHACOLE_NUMBER,"The office can answer more questions and confirm whether you want service. No appointment or deposit has been placed.")));
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather([faq,nextVoiceQuestion(state)].filter(Boolean).join(" "))}<Redirect method="POST">/api/voice/turn</Redirect>`);
   }
 
   // Capture explicit contact/location data before answering a compound FAQ.
@@ -700,7 +746,7 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
   }
 
   const question = nextVoiceQuestion(state);
-  if(question && (question.startsWith("I have ")||question.startsWith("What specific date")||question.includes("What time would you prefer")) && !state.cartReviewed){
+  if(question && (question.startsWith("I have ")||question.startsWith("What specific date")||question.startsWith("Are you ready to book")||question.includes("What time would you prefer")) && !state.cartReviewed){
     state={...state,cartServices:cartItems(state),cartReviewPending:true,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
     await store.setJSON(callSid,state);capture();
     return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
