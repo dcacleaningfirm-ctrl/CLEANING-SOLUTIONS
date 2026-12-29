@@ -29,7 +29,7 @@ test("booking claims precede intake, serial calendar check precedes atomic job l
   assert.ok(tx<body.indexOf("pg_advisory_xact_lock") && body.indexOf("pg_advisory_xact_lock")<body.indexOf("checkVoiceAvailability(state,tx)"));
   assert.match(body,/await tx.insert\(jobs\)/);assert.match(body,/await tx.update\(leads\)/);assert.match(body,/await tx.insert\(jobItems\)/);
   assert.ok(body.indexOf("if(!reserved)")<body.indexOf("await ensureVoicePaymentLink"));
-  const route=readFileSync(new URL("../netlify/functions/voice-turn.mts",import.meta.url),"utf8");
+  const route=readFileSync(new URL("../lib/voice-turn-core.ts",import.meta.url),"utf8");
   assert.match(route,/!booked.customerSms\?\.ok \|\| !booked.officeSms\?\.ok/);
   assert.match(route,/booked.officeReview/);
 });

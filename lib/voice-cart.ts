@@ -1,5 +1,5 @@
 import {preferredVoiceTime} from "./voice-schedule.ts";
-import {normalizeVoiceSpeech,hvacQuoteRequest,explicitVoiceService,unsupportedVoiceScope, needsStainNotice, STAIN_NOTICE, type VoiceCallState,type VoiceService} from "./voice-agent.ts";
+import {normalizeVoiceSpeech,hvacQuoteRequest,explicitVoiceService,unsupportedVoiceScope,quoteForVoiceState,money, needsStainNotice, STAIN_NOTICE, type VoiceCallState,type VoiceService} from "./voice-agent.ts";
 const labels:Record<VoiceService,string>={carpet:"carpet cleaning",duct:"air duct cleaning",dryer:"dryer vent cleaning",upholstery:"upholstery cleaning",move:"move-in/move-out cleaning",hvac:"HVAC service",rug:"area rug cleaning",mattress:"mattress cleaning",tile:"tile and grout cleaning",hard_floor:"hard floor cleaning",luxury_furniture:"specialty furniture cleaning",pet_odor:"pet odor treatment",mold:"mold treatment",water_extraction:"water extraction",restoration:"restoration",commercial:"commercial cleaning",combo:"carpet and air ducts",treatment:"specialty treatment"};
 export function cartLabel(items:VoiceService[]):string{return items.map(x=>labels[x]).join(", ");}
 export function cartItems(state:VoiceCallState):VoiceService[]{
@@ -38,6 +38,7 @@ export type CartEdit={items:VoiceService[];uncertain:boolean;removed:boolean}|nu
 export function editVoiceCart(state:VoiceCallState,utterance:string):CartEdit{
  const text=normalizeVoiceSpeech(utterance).toLowerCase();
  const items=cartItems(state), picked=spokenCartServices(text);
+ if(cartDone(text))return null;
  if(items.length && /\b(?:add|also|include|remove|replace)\b/.test(text) && !picked.length)return {items,uncertain:true,removed:false};
  const remove=/\b(?:remove|skip|drop|take off|without|no|not)\b/.test(text)&&picked.length>0;
  const add=/\b(?:add|also|plus|with|along with|included?|and)\b/.test(text)&&picked.length>0;
@@ -68,11 +69,21 @@ export function setVoiceCart(state:VoiceCallState,edit:NonNullable<CartEdit>,utt
  const uncertain=edit.uncertain||Boolean(state.cartUncertain);
  return {...state,turn:state.turn+1,updatedAt:new Date().toISOString(),service:primary,cartServices:items,dryerPlacement:dryer?(items.length>1?"addon":items.length===1?"standalone":undefined):undefined,cartReviewPending:true,cartReviewed:false,cartUncertain:uncertain,quoteOnly:!supported||uncertain,carpetAreas:areas,masterSizePending,bedroomCount,promotionCode:promo,requestedFiveRoomOffer:combo&&carpet?"FIVEDRY229":null,unverifiedDryerBundle:false,petTreatment:items.includes("pet_odor")?true:state.petTreatment===false?false:null,fixedScopeConfirmed:false,confirmed:false,emptyTurns:0};
 }
-export function cartReviewQuestion(state:VoiceCallState):string{
- const items=cartItems(state);
- return items.length ? `I have ${cartLabel(items)} in one service request.${items.includes("dryer")&&items.length>1?" The dryer vent cleaning is an add-on to the same visit. The regular add-on rate is 60 dollars with qualifying cleaning. If a published bundle applies, we use its bundle price instead, with one environmental fee and no stacked offers. Repairs and parts are not included in either cleaning rate. Roof or unusual access needs a separate office quote.":""}${needsStainNotice(items)?" "+STAIN_NOTICE:""} Is there anything else you would like to add or remove? Say no when your list is complete.` : "Your service list is empty. What service would you like to add?";
+/** An early planning quote is safe only for the known catalog scope. It
+ * never authorizes a payment or confirms that access/crew are available. */
+export function cartPlanningTotal(state:VoiceCallState):string|null{
+ const quote=quoteForVoiceState({...state,cartReviewPending:false,contactReviewPending:false});
+ if(!quote || !state.service || state.petTreatment===true || (state.service==="dryer"&&!state.dryerPlacement) ||
+    (state.service==="carpet"&&!state.carpetAreas))return null;
+ const conditional=state.service==="carpet"?"For the stated standard carpeted areas"+(state.petTreatment===null?", before optional treatments":""):"For this defined scope";
+ return conditional+", your planning total is "+money(quote.totalCents)+", including one environmental fee, with a 20 percent deposit of "+money(quote.depositCents)+".";
 }
-export function cartDone(utterance:string):boolean{return /^(?:no|no thanks|no thank you|nothing else|that's all|that is all|all done|done|complete|that is correct)[.! ]*$/i.test(utterance.trim());}
+export function cartReviewQuestion(state:VoiceCallState):string{
+ const items=cartItems(state),price=cartPlanningTotal(state);
+ return items.length ? `I have ${cartLabel(items)} in one service request.${price?" "+price:""}${items.includes("dryer")&&items.length>1?" Dryer vent cleaning is an add-on to this visit. Repairs and parts are not included in either cleaning rate. Roof or unusual access needs a separate office quote.":""}${needsStainNotice(items)?" "+STAIN_NOTICE:""} Would you like to add or remove anything? Say done to continue.` : "Your service list is empty. What service would you like to add?";
+}
+export function cartProceed(utterance:string):boolean{return /^(?:please )?(?:request|choose|select|pick|schedule|book|set|give me|let['’]s (?:choose|schedule|book)) (?:my |a |the |preferred )?(?:appointment|appointment time|date|time|booking|service)(?: time)?[.! ]*$/i.test(utterance.trim());}
+export function cartDone(utterance:string):boolean{return /^(?:no[,. ]*(?:(?:thanks|thank you|nothing else|that['’]s (?:all|it)|that is (?:all|it)|no more|more|nothing|more (?:services|to add)|i['’]m done))?|nothing (?:else|more)(?: to add)?|that['’]s (?:all|it)|that is (?:all|it|correct)|all done|i['’]m done|done|complete|no more(?: services| to add)?)[.! ]*$/i.test(utterance.trim());}
 
 
 export function callbackLastFour(caller:string):string|null{
@@ -98,7 +109,7 @@ export function applyContactReview(state:VoiceCallState,utterance:string):VoiceC
  if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.address){if(!/\d/.test(text)||text.length<5)return null;next.address=text.slice(0,160);return next;}
  if((state.sameDayRequested||state.existingAppointmentRequested)&&!state.requestedWindow&&!state.preferredTimeText){const time=preferredVoiceTime(text);if(!time)return null;next.preferredTimeText=time.preference||undefined;next.requestedWindow=time.window;return next;}
  if(!state.callbackConfirmed && !state.callbackDifferent){
-  if(/^(?:yes|correct|that's right|that is right|same number)[.! ]*$/i.test(text)){next.callbackConfirmed=true;return next;}
+  if(/^(?:yes|yeah|yep|correct|that's right|that is right|same number|yes,? (?:that is|that's) (?:right|correct)|yes,? same number)[.! ]*$/i.test(text)){next.callbackConfirmed=true;return next;}
   if(/^(?:no|different|not this number|not the same)[.! ]*$/i.test(text)){next.callbackDifferent=true;return next;}
   return null;
  }

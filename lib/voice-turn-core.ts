@@ -1,0 +1,512 @@
+import {
+  JAMES_COMMERCIAL_NUMBER,
+  SHACOLE_NUMBER,
+  applyVoicePatch,
+  fallbackVoiceTurn,
+  fixedScopeAnswer,
+  explicitVoiceService,
+  spokenCallerName,
+  masterAreaAnswer,
+  dryerPlacementChoice,
+  explicitServiceChange,
+  voiceMenuDigit,
+  normalizeVoiceSpeech,
+  hvacQuoteRequest,
+  quoteOnlyService,
+  quoteOnlyServiceMessage,
+  namedVoicePromotion,
+  residentialMoveReference,
+  officePromoMessage,
+  promotionService,
+  voicePatchHasSignal,
+  unsupportedVoiceScope,
+  money,
+  newVoiceCall,
+  nextVoiceQuestion,
+  stateIsBookable,
+  finalVoiceConfirmation,
+  quoteForVoiceState,
+  type VoiceCallState
+} from "./voice-agent.ts";
+import {
+  gather,
+  gatherPayment,
+  likelyCommercialRequest,
+  likelyHumanRequest,
+  say,
+  transfer,
+  twiml
+} from "./twilio-voice.ts";
+
+import {cartItems, cartLabel, editVoiceCart, setVoiceCart, cartReviewQuestion, cartDone, cartProceed, cartPlanningTotal, contactReviewQuestion, applyContactReview, spokenCartServices} from "./voice-cart.ts";
+import {voiceFaqAnswer} from "./voice-faq.ts";
+import {preferredVoiceTime} from "./voice-schedule.ts";
+
+
+function atlantaToday(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  })
+    .formatToParts(now)
+    .reduce<Record<string, string>>((all, part) => {
+      if (part.type !== "literal") all[part.type] = part.value;
+      return all;
+    }, {});
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+export interface VoiceTurnDependencies {
+ store:{get(key:string,options:{type:"json"}):Promise<unknown>;setJSON(key:string,state:VoiceCallState):Promise<unknown>;delete(key:string):Promise<unknown>};
+ capture(state:VoiceCallState,route?:"office"|"james"):void;
+ extractVoiceTurn:typeof import("./openai-voice.ts").extractVoiceTurn;
+ bookVoiceAppointment:typeof import("./voice-booking.ts").bookVoiceAppointment;
+ voiceDepositPaid:typeof import("./voice-booking.ts").voiceDepositPaid;
+ checkVoiceAvailability:typeof import("./voice-booking.ts").checkVoiceAvailability;
+ voiceCalendarAlternatives:typeof import("./voice-booking.ts").voiceCalendarAlternatives;
+}
+function progressKey(s:VoiceCallState):string{
+ const {turn,updatedAt,startedAt,emptyTurns,conversationAttempts,faqTurns, ...meaningful}=s;
+ return JSON.stringify(meaningful);
+}
+export async function handleVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):Promise<Response>{
+ let before:VoiceCallState|null=null,after:VoiceCallState|null=null,deleted=false;
+ const store=deps.store;
+ const response=await runVoiceTurn(params,{...deps,store:{
+  get:async(key,options)=>{const result=await store.get(key,options);before=result?structuredClone(result as VoiceCallState):null;return result;},
+  setJSON:async(key,state)=>{after=structuredClone(state);return store.setJSON(key,state);},
+  delete:async(key)=>{deleted=true;return store.delete(key);}
+ }});
+ if(!deleted && before && after){
+  const previous=before as VoiceCallState, current=after as VoiceCallState;
+  const reply=await response.clone().text();
+  if(reply.includes("<Gather")&&!current.pendingJobId){
+   const unchanged=progressKey(previous)===progressKey(current)&&previous.faqTurns===current.faqTurns;
+   // Even a parser which returns a syntactically valid but unchanged patch
+   // cannot trap the caller; FAQ has its own independent finite question limit.
+   if(unchanged&&previous.emptyTurns>=1){
+    deps.capture(current,"office");await store.delete(current.callSid).catch(()=>undefined);
+    return twiml(transfer(SHACOLE_NUMBER,"I want to make sure your request is handled correctly. I will connect you with the office rather than repeat the question."));
+   }
+   const retries=unchanged?Math.max(current.emptyTurns,previous.emptyTurns+1):0;
+   if(current.emptyTurns!==retries){current.emptyTurns=retries;await store.setJSON(current.callSid,current);}
+  }
+ }
+ return response;
+}
+async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):Promise<Response>{
+ const {store,extractVoiceTurn,bookVoiceAppointment,voiceDepositPaid,checkVoiceAvailability,voiceCalendarAlternatives}=deps;
+ const callSid=String(params.get("CallSid")||"").trim(),caller=String(params.get("From")||"").trim();
+  let state = (await store.get(callSid, { type: "json" }).catch(() => null)) as VoiceCallState | null;
+  if (!state || Date.now() - new Date(state.updatedAt).getTime() > 2 * 60 * 60 * 1000) {
+    state = newVoiceCall(callSid, caller);
+  }
+
+  const capture=(route?:"office"|"james")=>deps.capture(state!,route);
+  const finishCall=async(response:Response)=>{
+    const xml=await response.clone().text();
+    const route=xml.includes("<Number>"+JAMES_COMMERCIAL_NUMBER+"</Number>")?"james":xml.includes("<Number>"+SHACOLE_NUMBER+"</Number>")?"office":undefined;
+    capture(route); await store.delete(callSid).catch(()=>undefined); return response;
+  };
+  const scheduleReply=async(question:string)=>{
+    if(!question.startsWith("I have "))return twiml(`${gather(question)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    const key=[state!.requestedDate,state!.requestedWindow,state!.requestedMinute,state!.promotionCode,state!.carpetAreas,state!.city,state!.zip,state!.address].join("|");
+    if(state!.scheduleCheckedKey!==key){
+      try{
+        const result=await checkVoiceAvailability(state!);
+        if(!result.available){
+          if(result.officeReview){state={...state!,sameDayRequested:state!.requestedDate===atlantaToday()||state!.sameDayRequested,turn:state!.turn+1};return finishCall(twiml(transfer(SHACOLE_NUMBER,result.reason+" The office will check your requested time and service details.")));}
+          const options=await voiceCalendarAlternatives(state!);
+          if(!options.length)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I could not verify a suitable calendar opening. The office will check crew and travel availability.")));
+          state={...state!,requestedDate:null,requestedWindow:null,requestedMinute:undefined,preferredTimeText:state!.preferredTimeText||undefined,scheduleCheckedKey:undefined,confirmed:false,turn:state!.turn+1,updatedAt:new Date().toISOString()};
+          await store.setJSON(callSid,state);capture();
+          return twiml(`${gather((result.reason||"That requested window is unavailable")+". The calendar currently shows these tentative openings: "+options.join("; ")+". The office must confirm travel and crew availability. Which specific date and time would you prefer?")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+        }
+        state={...state!,scheduleCheckedKey:key,confirmed:false};
+        await store.setJSON(callSid,state);capture();
+      }catch{return finishCall(twiml(transfer(SHACOLE_NUMBER,"I cannot verify the booked calendar right now. The office will confirm crew and travel availability.")));}
+    }
+    return twiml(`${gather("The booked calendar shows this tentative opening. The office will confirm crew availability and travel. "+question)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  };
+  state.conversationAttempts=(state.conversationAttempts||0)+1;
+  if(!state.pendingJobId&&state.conversationAttempts>32)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I will connect you with the office to complete your request without repeating more questions.")));
+  const utterance = normalizeVoiceSpeech(String(params.get("SpeechResult") || params.get("Digits") || "").trim());
+  const rawConfidence=params.get("Confidence");
+  const lowConfidence=rawConfidence!==null&&rawConfidence.trim()!==""&&Number.isFinite(Number(rawConfidence))&&Number(rawConfidence)<0.35;
+  if(!lowConfidence&&!state.pendingJobId && /\b(?:same[ -]day|today|already booked|existing appointment|already have an appointment)\b/i.test(utterance)){
+    if(/\b(?:already booked|existing appointment|already have an appointment)\b/i.test(utterance))state.existingAppointmentRequested=true;
+    if(/\b(?:same[ -]day|today)\b/i.test(utterance)){state.requestedDate=atlantaToday();state.sameDayRequested=true;}
+  }
+  if (state.pendingJobId && state.pendingDepositCents) {
+    if (likelyHumanRequest(utterance) || utterance === "2") {
+      return finishCall(twiml(transfer(SHACOLE_NUMBER, "I will connect you with the DCA office for live support."))
+      );
+    }
+    const paid = await voiceDepositPaid(state.pendingJobId, state.pendingDepositCents).catch(() => false);
+    if (paid) {
+      return finishCall(twiml(
+          `${say(
+            "Thank you! Your deposit has been received. The DCA office will contact you to confirm your exact appointment time. Have a wonderful day!"
+          )}<Hangup/>`
+        )
+      );
+    }
+    state.depositChecks += 1;
+    state.updatedAt = new Date().toISOString();
+    if (state.depositChecks >= 2) {
+      return finishCall(twiml(
+          `${say(
+            "Your secure deposit link remains active in your text messages. After payment is received, the DCA office will contact you to confirm the appointment time. Thank you for calling DCA Cleaning Solutions!"
+          )}<Hangup/>`
+        )
+      );
+    }
+    await store.setJSON(callSid, state);
+    return twiml(
+      `${gatherPayment(
+        "I do not see the deposit yet. Please complete the secure payment link in your text messages, then say payment complete, or say office for live support."
+      )}<Redirect method="POST">/api/voice/turn</Redirect>`
+    );
+  }
+  if (!utterance || lowConfidence) {
+    state.emptyTurns += 1;
+    state.updatedAt = new Date().toISOString();
+    if (state.emptyTurns >= 2) {
+      return finishCall(twiml(transfer(SHACOLE_NUMBER, "I could not hear a response. I will connect you with the DCA office for live support."))
+      );
+    }
+    await store.setJSON(callSid, state);
+    return twiml(`${gather("I did not hear that. Please say it again.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  // A statement of requested services followed by a question is still an order
+  // request; preserve it before answering the bundled inclusions.
+  const compoundParts=utterance.match(/^(.+?)(?:[.!]\s*|\s+)(what(?:'s| is| are| does)|how much|how do)\b/i);
+  const orderPart=compoundParts?.[1]||"";
+  const compoundEdit=orderPart&&spokenCartServices(orderPart).length>=2&&!/^(?:what|how|can|could|do|does)\b/i.test(orderPart)?editVoiceCart(state,orderPart):null;
+  if(compoundEdit&&!likelyHumanRequest(utterance)&&!likelyCommercialRequest(utterance)){
+   state=setVoiceCart(state,compoundEdit,orderPart);
+   await store.setJSON(callSid,state);capture();
+   const answer=voiceFaqAnswer(state,utterance.slice(orderPart.length).replace(/^[.! ]+/,"").trim())||cartPlanningTotal(state);
+   return twiml(`${gather((answer||"I have your requested services on the list.")+" Would you like to add or remove anything? Say done to continue.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  // Questions are answered using bounded catalog facts without changing the
+  // cart, name, confirmed status, appointment, or payment. Resume the same step.
+  if(!likelyHumanRequest(utterance)){
+    const answer=voiceFaqAnswer(state,utterance);
+    if(answer){
+      const count=(state.faqTurns||0)+1;
+      state={...state,faqTurns:count,updatedAt:new Date().toISOString(),confirmed:false};
+      if(count>6)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I want to make sure all your questions are answered accurately. I will connect you with the DCA office.")));
+      const follow=state.cartReviewPending?"Would you like to add or remove anything? Say done to continue.":state.contactReviewPending?contactReviewQuestion(state):nextVoiceQuestion(state);
+      await store.setJSON(callSid,state);
+      return twiml(`${gather(answer+" "+(follow||"Please tell me what service you would like to request."))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+  }
+  // Resolve the single dryer placement question before a bare "add-on"
+  // is treated as an unknown cart edit. A named additional service still goes
+  // through the cart path, retaining the dryer in that same request.
+  if(state.service==="dryer" && !state.dryerPlacement && dryerPlacementChoice(utterance) && !spokenCartServices(utterance).some(item=>item!=="dryer")){
+    state=applyVoicePatch(state,{},new Date(),utterance);
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(nextVoiceQuestion(state)||"Please tell me what cleaning you need.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  // Cart edits precede any single-service extraction or transfer. An unpriced
+  // mixed cart remains one neutral office-review request, not a paid booking.
+  const stageQuestion=nextVoiceQuestion(state);
+  const expectedDuctChoice=!state.cartReviewPending&&!state.contactReviewPending&&state.service==="duct"&&!state.promotionCode&&stageQuestion?.startsWith("Would you like complete air duct")&&/\b(?:saniti[sz](?:er|e|ation)|complete)\b/i.test(utterance)&&!spokenCartServices(utterance).includes("dryer");
+  const expectedScopeAnswer=!state.cartReviewPending&&!state.contactReviewPending&&(
+    stageQuestion?.startsWith("Is this one") && fixedScopeAnswer(state,utterance) ||
+    stageQuestion?.startsWith("Do you need pet") && /^(?:no|nope|none|yes|yeah|yep)[.! ]*$/i.test(utterance));
+  const edit=expectedDuctChoice||expectedScopeAnswer||state.cartReviewPending&&(cartDone(utterance)||cartProceed(utterance))?null:editVoiceCart(state,utterance);
+  if(edit && !likelyCommercialRequest(utterance)){
+    const updated=setVoiceCart(state,edit,utterance);
+    const duplicate=cartItems(state).join("|")===cartItems(updated).join("|")&&state.carpetAreas===updated.carpetAreas&&Boolean(state.masterSizePending)===Boolean(updated.masterSizePending)&&Boolean(state.cartUncertain)===Boolean(updated.cartUncertain)&&!edit.removed;
+    if(duplicate){
+      state={...state,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      const question=state.cartReviewPending?"Would you like to add or remove anything? Say done to continue.":state.contactReviewPending?contactReviewQuestion(state):nextVoiceQuestion(state);
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather("That service is already on your list. "+(question||"Please tell me what you would like to change."))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    state=updated;
+    capture();
+    await store.setJSON(callSid,state);
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  if(state.cartReviewPending && !likelyHumanRequest(utterance)){
+    if((cartDone(utterance)||cartProceed(utterance)) && cartItems(state).length){
+      state={...state,cartReviewPending:false,cartReviewed:true,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      if(state.quoteOnly||state.cartUncertain){
+        const contact=contactReviewQuestion(state);
+        if(contact){state.contactReviewPending=true;await store.setJSON(callSid,state);capture();return twiml(`${gather(contact)}<Redirect method="POST">/api/voice/turn</Redirect>`);}
+        return finishCall(twiml(transfer(SHACOLE_NUMBER,"Your request includes "+cartLabel(cartItems(state))+". The office will provide one itemized quote and confirm availability. I will connect you now.")));
+      }
+      const follow=nextVoiceQuestion(state);
+      if(follow?.startsWith("I have ") && contactReviewQuestion(state)){state.contactReviewPending=true; await store.setJSON(callSid,state);capture();return twiml(`${gather(contactReviewQuestion(state)!)}<Redirect method="POST">/api/voice/turn</Redirect>`);}
+      await store.setJSON(callSid,state);capture();
+      const price=cartPlanningTotal(state);
+      if(price&&follow&&!follow.startsWith("I have ")){
+       return twiml(`${gather(price+" "+follow)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+      }
+      return scheduleReply(follow||"Please tell me more about the requested service.");
+    }
+    state.emptyTurns+=1;state.updatedAt=new Date().toISOString();
+    if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"The office will review your service list and confirm the details.")));
+    await store.setJSON(callSid,state);
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  if(state.contactReviewPending && !likelyHumanRequest(utterance)){
+    const changed=applyContactReview(state,utterance);
+    if(changed){
+      state=changed;
+      const question=contactReviewQuestion(state);
+      if(!question){
+        state={...state,contactReviewPending:false,confirmed:false};
+        if(state.callbackDifferent)return finishCall(twiml(transfer(SHACOLE_NUMBER,"Thank you. The office will verify your alternate callback number before sending any payment link.")));
+        if(state.quoteOnly || state.cartUncertain)return finishCall(twiml(transfer(SHACOLE_NUMBER,"Your request includes "+cartLabel(cartItems(state))+". The office will provide one itemized quote and confirm availability. I will connect you now.")));
+        await store.setJSON(callSid,state);capture();
+        return scheduleReply(nextVoiceQuestion(state)||"The office will confirm your service details.");
+      }
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather(question)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    state.emptyTurns+=1;state.updatedAt=new Date().toISOString();
+    if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"The office will confirm your contact details.")));
+    await store.setJSON(callSid,state);
+    return twiml(`${gather(contactReviewQuestion(state)||"Please repeat your answer.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  if (likelyCommercialRequest(utterance)) {
+    const detail=explicitVoiceService(utterance);
+    state=applyVoicePatch(state,{service:detail || "commercial"},new Date(),utterance);
+    if(edit)state={...state,cartServices:edit.items,quoteOnly:true};
+    return finishCall(twiml(
+        transfer(
+          JAMES_COMMERCIAL_NUMBER,
+          "Thank you. I will connect you with James Alston, who handles DCA commercial services and quotes."
+        )
+      )
+    );
+  }
+
+  if (likelyHumanRequest(utterance)) {
+    return finishCall(twiml(transfer(SHACOLE_NUMBER, "Certainly. I will connect you with the DCA office for live support."))
+    );
+  }
+
+  const menuChoice=!state.service && params.get("Digits") ? voiceMenuDigit(params.get("Digits")!) : null;
+  if(menuChoice==="office")return finishCall(twiml(transfer(SHACOLE_NUMBER,"Certainly. I will connect you with the DCA office.")));
+  if(hvacQuoteRequest(utterance) || menuChoice==="hvac") {
+    state=applyVoicePatch(state,{service:"hvac"},new Date(),utterance);
+    state={...state,cartServices:cartItems(state),cartReviewPending:true,quoteOnly:true};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather("The office can review HVAC tune-ups, maintenance, repair and refrigerant requests. "+cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  const residentialMove=residentialMoveReference(utterance);
+  if(residentialMove){state={...applyVoicePatch(state,{service:"move"},new Date(),utterance),quoteOnly:true,cartServices:["move"],cartReviewPending:true,cartUncertain:true,confirmed:false};await store.setJSON(callSid,state);capture();return twiml(`${gather(residentialMove+" "+cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);}
+  const offer=namedVoicePromotion(utterance);
+  if(offer) {
+    state={...applyVoicePatch(state,{service:promotionService(offer)},new Date(),utterance),promotionCode:offer.code,quoteOnly:true,confirmed:false};
+    state={...state,cartServices:cartItems(state),cartReviewPending:true,cartUncertain:true};await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(officePromoMessage(offer).replace(" I will connect you now.","")+" "+cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  const serviceRequest=explicitVoiceService(utterance);
+  if(serviceRequest && quoteOnlyService(serviceRequest)) {
+    state={...applyVoicePatch(state,{service:serviceRequest},new Date(),utterance),quoteOnly:true,confirmed:false};
+    state={...state,cartServices:cartItems(state),cartReviewPending:true,confirmed:false};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  const scopeQuestion = nextVoiceQuestion(state);
+  if (unsupportedVoiceScope(utterance) || (scopeQuestion?.startsWith("Is this one") && /^(?:no|nope|not sure|unsure|unknown)\b/i.test(utterance))) {
+    return finishCall(twiml(transfer(SHACOLE_NUMBER, "This request needs an office quote. I will connect you with live support.")));
+  }
+  const currentQuestion = scopeQuestion || "Please confirm the booking details.";
+  if(!state.requestedWindow && state.requestedDate && currentQuestion.includes("What time would you prefer")){
+    const preference=preferredVoiceTime(utterance);
+    if(preference && !preference.window){
+      if(state.preferredTimeText===preference.preference)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I noted your preferred time. The office will check whether that exact time fits the route.")));
+      state={...state,preferredTimeText:preference.preference||undefined,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather(nextVoiceQuestion(state)||"Please choose a booking window.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+  }
+  let patch;
+  try {
+    const repeated=spokenCartServices(utterance);
+    const recognized = menuChoice || explicitServiceChange(state,utterance) || (!state.service ? explicitVoiceService(utterance) : null);
+    const repeatsService=state.service && repeated.length>0 && repeated.every(item=>cartItems(state).includes(item)) && /^(?:(?:i (?:need|want)|please) )?(?:dryer vent|air duct|carpet|upholstery|area rug|mattress)(?: cleaning)?[.! ]*$/i.test(utterance);
+    if(repeatsService){
+      await store.setJSON(callSid,state);
+      return twiml(`${gather("Yes, I have "+cartLabel(cartItems(state))+". "+currentQuestion)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    if(recognized) patch={service:recognized};
+    else if(state.service==="dryer"&&!state.dryerPlacement){const choice=dryerPlacementChoice(utterance);if(choice){state=applyVoicePatch(state,{},new Date(),utterance);await store.setJSON(callSid,state);capture();return twiml(`${gather(nextVoiceQuestion(state)||"Please tell me what cleaning you need.")}<Redirect method="POST">/api/voice/turn</Redirect>`);}patch={};}
+    else if(!state.customerName && state.service){
+      const name=spokenCallerName(state,utterance);
+      patch=name?{customerName:name}:{};
+    }
+    else if(!state.service){
+      const name=spokenCallerName(state,utterance);
+      patch=name?{customerName:name}:{};
+    }
+    else if(state.masterSizePending && currentQuestion.startsWith("You mentioned a master bedroom")){const count=masterAreaAnswer(state,utterance);patch=count?{carpetAreas:count}:{};}
+    else if(!state.requestedWindow && state.requestedDate && currentQuestion.includes("What time would you prefer")){const time=preferredVoiceTime(utterance);patch=time?.window?{requestedWindow:time.window}:{};}
+    else if(expectedDuctChoice)patch={};
+    else if(currentQuestion.startsWith("Is this one")&&fixedScopeAnswer(state,utterance)) patch = {};
+    else if(currentQuestion.startsWith("I have ")&&finalVoiceConfirmation(utterance)) patch={confirmed:true};
+    else if(currentQuestion.startsWith("Do you need pet")||currentQuestion.startsWith("How many carpeted")||currentQuestion.startsWith("What is the five-digit")||currentQuestion.startsWith("What is the street address")){
+      patch=fallbackVoiceTurn(state,utterance,atlantaToday());
+    }
+    else if(currentQuestion.startsWith("What specific date")){
+      const fallback=fallbackVoiceTurn(state,utterance,atlantaToday());
+      patch=voicePatchHasSignal(fallback)?fallback:await extractVoiceTurn({state,utterance,currentQuestion,today:atlantaToday()});
+    }
+    else patch = await extractVoiceTurn({
+      state,
+      utterance,
+      currentQuestion,
+      today: atlantaToday()
+    });
+  } catch (error) {
+    console.error("voice-turn AI extraction failed", error);
+    patch = fallbackVoiceTurn(state, utterance, atlantaToday());
+  }
+  if(!voicePatchHasSignal(patch) && !(currentQuestion.startsWith("Is this one")&&fixedScopeAnswer(state,utterance)) && !(state.service==="duct" && !state.promotionCode && /\b(?:sanitizer|dryer vent)\b/i.test(utterance))){
+    state.emptyTurns+=1;
+    state.updatedAt=new Date().toISOString();
+    if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"I want to make sure I understand your request. I will connect you with our office now.")));
+    await store.setJSON(callSid,state);
+    return twiml(`${gather("I am sorry, I did not understand. Please tell me what you need. "+currentQuestion)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  if (patch.wantsToEnd) {
+    return finishCall(twiml(`${say("Thanks for calling DCA Cleaning Solutions. Have a wonderful day!")}<Hangup/>`)
+    );
+  }
+  if (patch.wantsCommercial) {
+    return finishCall(twiml(
+        transfer(
+          JAMES_COMMERCIAL_NUMBER,
+          "Thank you. I will connect you with James Alston, who handles DCA commercial services and quotes."
+        )
+      )
+    );
+  }
+  if (patch.wantsHuman) {
+    return finishCall(twiml(transfer(SHACOLE_NUMBER, "I will connect you with the DCA office for live support."))
+    );
+  }
+
+  // A yes to any earlier question must not accidentally confirm the whole job.
+  const wasFinalConfirmation = currentQuestion.startsWith("I have ");
+  if(patch.customerName && !spokenCallerName(state,utterance))patch.customerName=null;
+  if(patch.requestedWindow && !preferredVoiceTime(utterance)?.window)patch.requestedWindow=null;
+  if (!wasFinalConfirmation || !finalVoiceConfirmation(utterance)) patch.confirmed = false;
+  const wasFixedScope=currentQuestion.startsWith("Is this one");
+  const wasFixed=state.fixedScopeConfirmed;
+  const prior=state;
+  // Limit model extraction fields to the active question; routine answers
+  // cannot overwrite an earlier service, customer, date or price.
+  if(currentQuestion.startsWith("What specific date"))patch={requestedDate:patch.requestedDate,requestedWindow:patch.requestedWindow,wantsToEnd:patch.wantsToEnd,wantsHuman:patch.wantsHuman};
+  if(currentQuestion.startsWith("What time would you prefer"))patch={requestedWindow:patch.requestedWindow};
+  if(currentQuestion.startsWith("How many carpeted"))patch={carpetAreas:patch.carpetAreas};
+  if(currentQuestion.startsWith("Do you need pet"))patch={petTreatment:patch.petTreatment};
+  if(wasFinalConfirmation)patch={confirmed:patch.confirmed};
+  if(wasFixedScope)patch={};
+
+  state = applyVoicePatch(state, patch, new Date(), utterance);
+  if(!wasFixedScope && !wasFixed && state.fixedScopeConfirmed)state.fixedScopeConfirmed=false;
+  capture();
+  if(state.petTreatment || quoteOnlyService(state.service)){
+    const items=cartItems(state);if(state.petTreatment&&!items.includes("pet_odor"))items.push("pet_odor");
+    state={...state,cartServices:items,cartReviewPending:true,quoteOnly:true,confirmed:false};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  if (state.turn >= 22) {
+    return finishCall(twiml(transfer(SHACOLE_NUMBER, "I want to make sure this is handled correctly. I will connect you with the DCA office for live support."))
+    );
+  }
+
+  if(state.confirmed && state.existingAppointmentRequested)return finishCall(twiml(transfer(SHACOLE_NUMBER,"The office will verify your existing appointment and check whether the requested add-on fits the crew and route. No new appointment or deposit is being placed.")));
+  if(state.confirmed && (!state.cartReviewed || !state.city || !state.callbackConfirmed || !state.sourceAsked || !state.scheduleCheckedKey))state.confirmed=false;
+  if (stateIsBookable(state)) {
+    try {
+      const booked = await bookVoiceAppointment(state);
+      if (booked.ok) {
+        if (!booked.customerSms?.ok || !booked.officeSms?.ok) {
+          return finishCall(twiml(
+              transfer(
+                SHACOLE_NUMBER,
+                "I saved your request, but messaging could not be fully verified. I will connect you with the DCA office for live support."
+              )
+            )
+          );
+        }
+        state.pendingJobId = booked.jobId;
+        state.pendingDepositCents = booked.quote.depositCents;
+        state.depositChecks = 0;
+        state.updatedAt = new Date().toISOString();
+        await store.setJSON(callSid, state);
+        const spoken =
+          `Thank you. I placed request number ${booked.jobId} on hold. ` +
+          `The planning total is ${money(booked.quote.totalCents)}, and the required 20 percent deposit is ${money(
+            booked.quote.depositCents
+          )}. A secure payment link was submitted by text to the phone you are calling from. ` +
+          `Open the text and pay the deposit now. When you finish, say payment complete. You can also say office for live support. ` +
+          `After payment, the office will contact you to confirm the appointment time.`;
+        return twiml(`${gatherPayment(spoken)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+      }
+
+      if("officeReview" in booked && booked.officeReview) return finishCall(twiml(transfer(SHACOLE_NUMBER,booked.reason)));
+      state.requestedDate = null;
+      state.requestedWindow = null;
+      state.requestedMinute = undefined;
+      state.confirmed = false;
+      await store.setJSON(callSid, state);
+      return twiml(
+        `${gather(`${booked.reason}. Please choose a different date and specific time.`)}<Redirect method="POST">/api/voice/turn</Redirect>`
+      );
+    } catch (error) {
+      console.error("voice booking failed", error);
+      return finishCall(twiml(
+          transfer(
+            SHACOLE_NUMBER,
+            "I could not safely place the appointment on the calendar. I will connect you with the DCA office for live support."
+          )
+        )
+      );
+    }
+  }
+
+  const question = nextVoiceQuestion(state);
+  if(question && (question.startsWith("I have ")||question.startsWith("What specific date")||question.includes("What time would you prefer")) && !state.cartReviewed){
+    state={...state,cartServices:cartItems(state),cartReviewPending:true,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  if(question?.startsWith("I have ") && contactReviewQuestion(state)){
+    state={...state,contactReviewPending:true,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(contactReviewQuestion(state)!)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  if (!question) {
+    return finishCall(twiml(
+        transfer(
+          SHACOLE_NUMBER,
+          "This request needs a custom quote. I will connect you with the DCA office for live support."
+        )
+      )
+    );
+  }
+  await store.setJSON(callSid, state);
+  if(question.startsWith("What specific date") && !cartPlanningTotal(prior) && cartPlanningTotal(state)){
+   return twiml(`${gather(cartPlanningTotal(state)+" "+question)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  return scheduleReply(question);
+};

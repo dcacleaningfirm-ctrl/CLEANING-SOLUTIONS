@@ -1,5 +1,5 @@
-import {normalizeVoiceSpeech,namedVoicePromotion,residentialMoveReference,STAIN_NOTICE,needsStainNotice,type VoiceCallState,type VoiceService} from "./voice-agent.ts";
-import {cartItems,spokenCartServices} from "./voice-cart.ts";
+import {normalizeVoiceSpeech,namedVoicePromotion,residentialMoveReference,STAIN_NOTICE,needsStainNotice,quoteForVoiceState,type VoiceCallState,type VoiceService} from "./voice-agent.ts";
+import {cartItems,spokenCartServices,cartPlanningTotal} from "./voice-cart.ts";
 
 /** Curated from DCA public service pages and data/pricing.js; no model-generated claims or prices. */
 const ANSWERS:Record<VoiceService,{scope:string;addons:string;price:string}>={
@@ -38,10 +38,22 @@ export function voiceFaqAnswer(state:VoiceCallState,utterance:string):string|nul
  const named=namedVoicePromotion(utterance);
  if(named&&(price||process||addons))return named.name+". "+named.summary+" The total for that defined scope is "+(named.price+25).toFixed(2)+" dollars including one environmental fee. The office confirms eligibility and scope; offers cannot be stacked.";
  if(price){const move=residentialMoveReference(utterance);if(move)return move;}
+ if(price && /\b(?:total|my (?:order|cart|booking|services)|all (?:that|this|together)|everything|how much (?:is|for) (?:it|that|this))\b/.test(words)){
+  const total=cartPlanningTotal(state);
+  return total||"I need to confirm the service scope before I can give a total. If the scope needs a custom quote, the office will provide one itemized quote.";
+ }
  const selected=spokenCartServices(utterance);
  const cart=cartItems(state);
  const services=selected.length ? selected : cart;
  if(!services.length)return "DCA offers carpet, air duct and dryer vent cleaning, upholstery and specialty furniture, rugs, mattresses, tile and hard floors, move-in or move-out cleaning, commercial cleaning, HVAC service requests, mold treatment, odor remediation, restoration and water cleanup requests. Which service would you like to know about?";
+ if(services.length===2&&services.includes("dryer")&&(services.includes("carpet")||services.includes("duct"))){
+  const carpet=services.includes("carpet");
+  const eligible=carpet?(!state.masterSizePending&&Boolean(state.carpetAreas&&state.carpetAreas<=5)):true;
+  const quote=quoteForVoiceState({...state,cartReviewPending:false,contactReviewPending:false});
+  const total=eligible&&quote?cartPlanningTotal(state):null;
+  const scope=carpet?"The published five-room carpet and dryer vent bundle covers up to five standard carpeted areas with steam extraction, fiber rinse and deodorizer, plus one safely accessible dryer vent. A large master bedroom counts as two areas.":"The published one-system air duct and dryer vent bundle covers accessible connected duct runs, supply and return registers, compatible sanitizer and one safely accessible dryer vent.";
+  return scope+" Repairs and parts are excluded; roof or unusual access requires office review. "+(total||"We need to confirm the quantity and scope before quoting this order.")+(carpet?" "+STAIN_NOTICE:"");
+ }
  const service=services.length===1?services[0]:services.includes("carpet")&&services.includes("duct")&&services.length===2?"combo":null;
  if(!service)return "For multiple services, I will keep your requested services together. The office will confirm an itemized quote and compatible add-ons rather than combining unrelated offers.";
  const answer=ANSWERS[service];if(!answer)return null;

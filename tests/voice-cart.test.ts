@@ -50,6 +50,6 @@ test("final spoken readback itemizes scope, deposit, location, slot, permanent s
  assert.equal(STAIN_NOTICE,"All stains and dye to fabrics are not guaranteed to be removed from all materials.");
  assert.match(cartReviewQuestion({...seeded(),cartServices:["rug","mattress"]}),/All stains and dye to fabrics are not guaranteed to be removed from all materials\./);
  assert.equal(needsStainNotice(["rug","mattress"]),true);assert.equal(needsStainNotice(["duct","dryer"]),false);
- const route=readFileSync(new URL("../netlify/functions/voice-turn.mts",import.meta.url),"utf8");assert.match(route,/state.cartReviewed.*state.city.*state.callbackConfirmed.*state.sourceAsked/);
+ const route=readFileSync(new URL("../lib/voice-turn-core.ts",import.meta.url),"utf8");assert.match(route,/state.cartReviewed.*state.city.*state.callbackConfirmed.*state.sourceAsked/);
  assert.match(route,/!wasFinalConfirmation/);
 });

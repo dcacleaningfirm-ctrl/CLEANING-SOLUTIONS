@@ -344,7 +344,7 @@ test("voice promotion figures match the public pricing source exactly",()=>{
   for(const p of PROMOTIONS)assert.equal(pricing.specials.find((x:any)=>x.code===p.code)?.price,p.price,p.code);
 });
 test("second unclear or silent answer routes to office, with voice-first payment recovery",()=>{
-  const route=readFileSync(new URL("../netlify/functions/voice-turn.mts",import.meta.url),"utf8");
+  const route=readFileSync(new URL("../lib/voice-turn-core.ts",import.meta.url),"utf8");
   assert.match(route,/state.emptyTurns>=2.*finishCall/);
   assert.match(route,/state.emptyTurns >= 2/);
   assert.match(route,/say payment complete/i);

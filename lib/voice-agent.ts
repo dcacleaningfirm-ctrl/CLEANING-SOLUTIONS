@@ -33,6 +33,7 @@ export interface VoiceCallState {
   cartUncertain?: boolean;
   cartReviewed?: boolean;
   faqTurns?: number;
+  conversationAttempts?: number;
   contactReviewPending?: boolean;
   city?: string;
   callbackConfirmed?: boolean;
@@ -359,7 +360,10 @@ function voicePromotion(code: unknown): Promotion | null {
 function needsFixedScope(state: VoiceCallState): boolean {
   return state.service === "duct" || state.service === "dryer" || state.promotionCode === "FIVEDRY229";
 }
-function affirmative(utterance:string): boolean { return /^(?:yes|yeah|yep|correct|that is correct|that's correct|that is right|that's right|one standard accessible system|one standard accessible vent)[.! ]*$/i.test(utterance.trim()); }
+function affirmative(utterance:string): boolean { return finalVoiceConfirmation(utterance)||/^(?:one standard accessible system|one standard accessible vent)[.! ]*$/i.test(utterance.trim()); }
+export function finalVoiceConfirmation(utterance:string):boolean{
+ return /^(?:yes|yeah|yep|correct|confirm|confirmed|that is correct|that's correct|that is right|that's right|yes please|yes,? (?:that is|that's) (?:correct|right)|yes,? confirm)[.! ]*$/i.test(utterance.trim());
+}
 export function unsupportedVoiceScope(utterance:string): boolean {
   return /\b(?:repair(?:s|ing)?|recharge|refrigerant|coolant|mold|flood|water damage|roof|inaccessible|blocked access|heavy buildup|multiple|(?:two|three|four|five|[2-9]|\d{2,})\s+(?:hvac\s+)?(?:systems?|units?|dryer vents?))\b/i.test(utterance);
 }
@@ -546,7 +550,7 @@ export function nextVoiceQuestion(state: VoiceCallState): string | null {
   if (state.service==="duct" && !state.promotionCode) return "Would you like complete air duct cleaning with sanitizer for 349 dollars, or complete air ducts with dryer vent and sanitizer for 525 dollars? Please say air ducts with sanitizer or air ducts with dryer vent.";
   if (needsFixedScope(state) && !state.fixedScopeConfirmed) return state.service==="duct"
     ? "Is this one residential HVAC system with safely accessible components" + (state.promotionCode==="DUCTDRY525" ? " and one standard safely accessible dryer vent" : "") + ", with no repair, mold treatment or unusual access required? Please say yes or no."
-    : "Is this one standard safely accessible dryer vent, with no repair, parts or unusual access required? Please say yes or no.";
+    : "Is this one standard safely accessible dryer vent"+(state.promotionCode==="FIVEDRY229"?" and no more than five standard carpeted areas, counting a large master bedroom as two areas":"")+", with no repair, parts or unusual access required? Please say yes or no.";
   if (!state.requestedDate) return "What specific date would you prefer for your appointment?";
   if (!state.requestedWindow) {
     return (state.preferredTimeText?"I noted your preferred time of "+state.preferredTimeText+". ":"")+"What time would you prefer? Please say a specific time during our 9 AM to 6 PM service day. I will check whether enough time is available for your services.";

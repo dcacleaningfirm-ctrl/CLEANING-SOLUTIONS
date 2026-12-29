@@ -54,9 +54,9 @@ test("FAQ service scope, add-on, price and process replies leave existing cart u
  assert.equal(voiceFaqAnswer(state,"yes"),null);
  assert.match(voiceFaqAnswer(state,"how do you clean carpet")||"",new RegExp(STAIN_NOTICE.replace(/\./g,"\\.")));
 });
-test("FAQ and explicit name gate run before cart mutations or model extraction",()=>{
- const route=readFileSync(new URL("../netlify/functions/voice-turn.mts",import.meta.url),"utf8");
- assert.ok(route.indexOf("const answer=voiceFaqAnswer")<route.indexOf("const edit=editVoiceCart"));
+test("Ordinary FAQ and explicit name gate precede cart edits; compound requests are captured first",()=>{
+ const route=readFileSync(new URL("../lib/voice-turn-core.ts",import.meta.url),"utf8");
+ assert.ok(route.indexOf("const answer=voiceFaqAnswer")<route.indexOf("const edit=expectedDuctChoice"));
  assert.match(route,/const name=spokenCallerName\(state,utterance\)/);
  assert.match(route,/faqTurns:count/);
 });
@@ -76,7 +76,7 @@ test("exact live carrier SpeechResult 'Yes. Dry event cleaning.' adds dryer, nev
   assert.equal(quoteForVoiceState(state),null);
   assert.equal(quoteForVoiceState({...state,cartReviewPending:false})?.totalCents,22900);
  }
- const route=readFileSync(new URL("../netlify/functions/voice-turn.mts",import.meta.url),"utf8");
+ const route=readFileSync(new URL("../lib/voice-turn-core.ts",import.meta.url),"utf8");
  assert.ok(route.indexOf("const edit=editVoiceCart")<route.indexOf("wasFinalConfirmation"));
 });
 
