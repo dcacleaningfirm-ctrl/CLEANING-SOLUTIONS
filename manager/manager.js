@@ -56,7 +56,8 @@
     // debounce timer behind the search box, and the source/status vocabulary
     // the server sent — which is what the filter menus are built from, so a new
     // source appears here without this file changing.
-    leadFilters: { status: "", source: "", service: "", promotion: "", zone: "", attention: "", from: "", to: "", q: "", sort: "priority" },
+    callPage: 1,
+    leadFilters: { view:"active", status: "", source: "", service: "", promotion: "", zone: "", attention: "", from: "", to: "", q: "", sort: "priority" },
     leadTimer: null,
     leadVocab: null,
     lead: null,
@@ -1209,15 +1210,17 @@
       '<div class="btn-row"><button type="button" class="btn btn-primary btn-sm" id="lead-voice-add" hidden>Log verified Voice call</button><button type="button" class="btn btn-ghost btn-sm" id="lead-add">Log a request</button></div></div>' +
       '<div class="lead-inbox-controls">' +
       '<div class="chips" role="group" aria-label="Inbox view">' +
-      '<button class="chip" type="button" id="lf-inbox-all" aria-pressed="true">All leads</button>' +
+      '<button class="chip" type="button" id="lf-inbox-all" aria-pressed="true">Leads</button>' +
       '<button class="chip" type="button" id="lf-inbox-calls" aria-pressed="false">Calls</button>' +
       '<button class="chip calls-pin-toggle" type="button" id="lf-pin-calls" ' +
       'aria-label="Pin Calls" aria-pressed="false" hidden>Pin Calls</button></div>' +
       '<label class="field"><span>Search</span><input id="lf-q" type="search" maxlength="80" ' +
       'placeholder="Name, phone, email, promo…" value="' + esc(f.q) + '" /></label></div>' +
+      '<div class="chips lead-view-tabs" role="group" aria-label="Inbox records view">' +
+      '<button type="button" class="chip" data-lead-view="active">Active</button><button type="button" class="chip" data-lead-view="history">History</button><button type="button" class="chip" data-lead-view="test">Tests</button></div>' +
       '<div class="lead-intake-controls"><label class="field"><span>Queue order</span><select id="lf-sort">' +
       '<option value="priority">Office intake priorities</option><option value="newest">Newest first</option></select></label>' +
-      '<p class="hint">Due callbacks first, then incomplete requests and new inquiries. Open any lead for its intake checklist. Closed and test records stay visible for history.</p></div>' +
+      '<p class="hint">Due callbacks first, then incomplete requests and new inquiries. Open any lead for its intake checklist. Active shows genuine actionable requests. History and Tests remain searchable without cluttering the queue.</p></div>' +
       '<p id="lf-call-help" class="lead-inbox-note" hidden>Verified Twilio call activity appears separately from confirmed phone inquiries. ' +
       '<a href="https://voice.google.com/" target="_blank" rel="noopener noreferrer">Open Google Voice call history</a> ' +
       'to check the office line, then log a verified incoming service inquiry. Ordinary calls can still be noted separately. No automatic Google Voice sync.</p>' +
@@ -1244,6 +1247,7 @@
       button.classList.toggle("active", entry[1]);
       button.setAttribute("aria-pressed", String(entry[1]));
     });
+    document.querySelectorAll("[data-lead-view]").forEach(function(b){var on=b.dataset.leadView===state.leadFilters.view;b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on));});
     document.getElementById("lf-call-help").hidden = !calls;
     document.getElementById("lead-add").textContent = calls ? "Log other call" : "Log a request";
     document.getElementById("lead-voice-add").hidden = !calls;
@@ -1253,6 +1257,7 @@
     [["lf-inbox-all", ""], ["lf-inbox-calls", "phone"]].forEach(function (entry) {
       document.getElementById(entry[0]).addEventListener("click", function () {
         state.leadFilters.source = entry[1];
+        state.leadFilters.view = "active";state.callPage=1;
         state.leadFilters.status = "";
         document.getElementById("lf-source").value = entry[1];
         loadLeadList();
@@ -1293,7 +1298,7 @@
   }
 
   function emptyLeadFilters() {
-    return { status: "", source: "", service: "", promotion: "", zone: "", attention: "", from: "", to: "", q: "", sort: "priority" };
+    return { view:"active", status: "", source: "", service: "", promotion: "", zone: "", attention: "", from: "", to: "", q: "", sort: "priority" };
   }
 
   function leadQuery() {
@@ -1310,7 +1315,7 @@
   function loadLeadList(page) {
     var list = document.getElementById("lead-list");
     if (!list) return;
-    syncLeadInbox();
+    syncLeadInbox();state.callPage=1;
     var request = ++latestLeadListRequest;
     var query = leadQuery();
     var requestedPage = Number.isInteger(page) && page > 1 ? page : 1;
@@ -1318,6 +1323,8 @@
     api("leads" + query + (query ? "&" : "?") + "page=" + requestedPage).then(function (d) {
       if (request !== latestLeadListRequest || !list.isConnected) return;
       state.leadVocab = { sources: d.sources, statuses: d.statuses };
+      var viewLabels={active:"Active",history:"History",test:"Tests"};
+      document.querySelectorAll("[data-lead-view]").forEach(function(b){var key=b.dataset.leadView;b.textContent=viewLabels[key]+" ("+Number((d.viewCounts||{})[key]||0)+" leads)";});
       fillLeadSelect("lf-source", d.filterSources || d.sources, state.leadFilters.source, "Every source");
       fillLeadSelect("lf-service", plainOptions(d.services), state.leadFilters.service, "Every service");
       fillLeadSelect("lf-promotion", plainOptions(d.promotions), state.leadFilters.promotion, "Every promotion");
@@ -1327,7 +1334,7 @@
       list.innerHTML =
         (state.leadFilters.source === "phone" ? '<div id="voice-call-activity"><div class="loading">Loading signed call activity…</div></div><h2 class="section-title">Phone inquiry records</h2>' : "") + leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
       if (state.leadFilters.source === "phone") loadCallActivity(request);
-      if (d.openFailures) renderIntakeFailures();
+      if (d.openFailures && state.leadFilters.view === "active") renderIntakeFailures();
     }).catch(function (error) {
       if (request !== latestLeadListRequest || !list.isConnected) return;
       list.innerHTML = '<p class="empty">Could not load the inbox: ' + esc(error.message || "Please try again.") +
@@ -1335,19 +1342,24 @@
     });
   }
 
+  var latestCallActivityRequest=0;
   function loadCallActivity(request) {
     var box=document.getElementById("voice-call-activity");
     if(!box)return;
+    var callRequest=++latestCallActivityRequest;
     var f=state.leadFilters;
     var query=["q","from","to"].filter(function(k){return f[k];}).map(function(k){return k+"="+encodeURIComponent(f[k]);}).join("&");
+    query+=(query?"&":"")+"view="+encodeURIComponent(f.view||"active")+"&page="+(state.callPage||1);
     api("call-activity"+(query?"?"+query:"")).then(function(data){
-      if(request!==latestLeadListRequest||!box.isConnected)return;
+      if(request!==latestLeadListRequest||callRequest!==latestCallActivityRequest||!box.isConnected)return;
       var statusNames={received:"Received (final status unknown)",queued:"Queued",initiated:"Initiated",ringing:"Ringing", "in-progress":"In progress",completed:"Carrier completed","no-answer":"No answer",busy:"Busy",failed:"Failed",canceled:"Canceled"};
       var reviewNames={unreviewed:"Not reviewed",callback_needed:"Callback needed",reviewed:"Reviewed",test:"Test call",not_inquiry:"Not an inquiry"};
       var routes={unknown:"Route not verified",receptionist:"Automated receptionist",office:"Office transfer",james:"James transfer"};
-      var rows=data.calls||[];
+      var rows=data.calls||[],counts=data.viewCounts||{},page=Number(data.page)||1,pages=Math.max(1,Math.ceil(Number(data.matchingTotal||0)/100));
+      var callCounts='<p class="hint">Calls: '+Number(counts.active||0)+' needs review · '+Number(counts.history||0)+' history · '+Number(counts.test||0)+' tests (matching search and dates)</p>';
+      var callPages=pages>1?'<div class="lead-pagination"><button type="button" class="btn btn-ghost btn-sm" data-call-page="'+Math.max(1,page-1)+'"'+(page<=1?' disabled':'')+'>Previous</button><span>Page '+page+' of '+pages+'</span><button type="button" class="btn btn-ghost btn-sm" data-call-page="'+(page+1)+'"'+(page>=pages?' disabled':'')+'>Next</button></div>':"";
       box.innerHTML='<section class="card call-activity-card"><div class="row-between"><h2 class="section-title">Signed Twilio call activity</h2><span class="pill">'+rows.length+' shown</span></div>'+
-        '<p class="hint">Carrier activity, not automatically a customer or a lead. Acquisition source unknown. Carrier completed does not prove a human answered. Scheduler details are unconfirmed. First captured time (not necessarily start time). Last 100 matches; review test calls and callback needs here.</p>'+
+        callCounts+'<p class="hint">Carrier activity, not automatically a customer or a lead. Acquisition source unknown. Carrier completed does not prove a human answered. Scheduler details are unconfirmed. First captured time (not necessarily start time). History includes reviewed and non-inquiry calls; test calls stay separate.</p>'+
         (rows.length?'<div class="call-activity-grid">'+rows.map(function(row){
           var details=row.details||{}, pieces=[];
           if(details.customerName)pieces.push("Name: "+details.customerName);
@@ -1375,7 +1387,8 @@
             '<div class="btn-row">'+(row.leadId?'<button type="button" class="btn btn-ghost btn-sm" data-lead="'+Number(row.leadId)+'">Open linked request #'+Number(row.leadId)+'</button>':'<span class="muted">No linked inquiry</span>')+
             (row.jobId?'<span class="muted">Job #'+Number(row.jobId)+'</span>':'')+
             '<button type="button" class="btn btn-ghost btn-sm" data-call-review="'+esc(row.callSid)+'">Review call</button></div></article>';
-        }).join("")+'</div>':'<p class="empty">No signed Twilio activity captured yet. Google Voice calls outside Twilio must still be checked and logged manually.</p>')+'</section>';
+        }).join("")+'</div>':'<p class="empty">No calls match this view. Google Voice calls outside Twilio must still be checked and logged manually.</p>')+callPages+'</section>';
+      box.querySelectorAll("[data-call-page]").forEach(function(b){b.addEventListener("click",function(){state.callPage=Number(b.dataset.callPage);loadCallActivity(request);});});
       box.querySelectorAll("[data-call-review]").forEach(function(button){button.addEventListener("click",function(){
         var row=rows.find(function(r){return r.callSid===button.dataset.callReview;});if(!row)return;
         openModal("Review call activity",'<p class="hint">Review only; this does not create a request, customer, booking or payment.</p><label class="field"><span>Status</span><select id="call-review-status">'+Object.keys(reviewNames).map(function(key){return '<option value="'+esc(key)+'"'+(key===row.reviewStatus?" selected":"")+'>'+esc(reviewNames[key])+'</option>';}).join("")+'</select></label><label class="field"><span>Office note (optional)</span><textarea id="call-review-note" maxlength="500">'+esc(row.reviewNote||"")+'</textarea></label>',function(){
@@ -1383,7 +1396,7 @@
         });
       });});
     }).catch(function(error){
-      if(request!==latestLeadListRequest||!box.isConnected)return;
+      if(request!==latestLeadListRequest||callRequest!==latestCallActivityRequest||!box.isConnected)return;
       box.innerHTML='<section class="card"><h2 class="section-title">Verified call activity</h2><p class="hint warn">Call activity unavailable: '+esc(error.message||"Try again.")+'</p></section>';
     });
   }
@@ -1434,6 +1447,7 @@
       '<button class="chip' + (state.leadFilters.status ? "" : " active") + '" data-lead-status="">All ' +
       '<span class="mono">' + total + "</span></button>" +
       (d.statuses || [])
+        .filter(function(s){return (d.byStatus[s.value]||0)>0;})
         .map(function (s) {
           var count = d.byStatus[s.value] || 0;
           return (
@@ -8677,6 +8691,8 @@
       if (e.target.matches("[data-close]")) { closeDrawer(); return; }
       var leadPage = e.target.closest("[data-lead-page]");
       if (leadPage) { loadLeadList(Number(leadPage.dataset.leadPage)); return; }
+      var leadView=e.target.closest("[data-lead-view]");
+      if(leadView){state.leadFilters.view=leadView.dataset.leadView;state.leadFilters.status="";loadLeadList();return;}
       var leadChip = e.target.closest("[data-lead-status]");
       if (leadChip && leadChip.classList.contains("chip")) {
         state.leadFilters.status = leadChip.dataset.leadStatus;

@@ -111,5 +111,20 @@ test("synthetic Postgres carrier events are idempotent and preserve terminal sta
     await pg.exec("insert into leads(id,source,source_ref,status,customer_name) values (100,'phone','"+sid+"','new','Synthetic inquiry')");
     const linked=await call("call-activity",99);assert.equal((await linked.json()).calls[0].leadId,100);
     assert.equal((await pg.query("select count(*)::int n from leads")).rows[0].n,1);
+    // All records remain, but the opted-in manager queue separates explicit
+    // tests from actionable real inquiries and historical records.
+    await pg.exec("insert into leads(id,source,source_ref,status,customer_name) values (101,'phone','fixture-101','lost','Closed fixture'),(102,'phone','fixture-102','completed','Completed fixture'),(103,'phone','fixture-103','new','TEST - DO NOT SCHEDULE'),(104,'phone','fixture-104','lost','TEST — DO NOT SCHEDULE'),(105,'phone','fixture-105','contacted','Testerman')");
+    const active=await call("leads?view=active&page=1",99);assert.equal(active.status,200);
+    const activeData=await active.json();assert.equal(activeData.matchingTotal,2);assert.deepEqual(activeData.viewCounts,{active:2,history:2,test:2});assert.deepEqual(activeData.leads.map((r:any)=>r.id).sort(),[100,105]);
+    const history=await (await call("leads?view=history&page=1",99)).json();assert.deepEqual(history.leads.map((r:any)=>r.id).sort(),[101,102]);
+    const tests=await (await call("leads?view=test&page=1",99)).json();assert.deepEqual(tests.leads.map((r:any)=>r.id).sort(),[103,104]);
+    const search=await (await call("leads?view=history&q=Closed&page=1",99)).json();assert.equal(search.matchingTotal,1);assert.equal(search.leads[0].id,101);
+    const legacy=await (await call("leads?page=1",99)).json();assert.equal(legacy.matchingTotal,6);
+    await pg.exec("insert into voice_call_activity(call_sid,caller,review_status) values ('CA' || repeat('b',32),'+14045550102','test'),('CA' || repeat('c',32),'+14045550103','not_inquiry'),('CA' || repeat('d',32),'+14045550104','unreviewed'),('CA' || repeat('e',32),'+14045550105','reviewed')");
+    const callsActive=await (await call("call-activity?view=active",99)).json();assert.deepEqual(callsActive.viewCounts,{active:2,history:2,test:1});assert.equal(callsActive.calls.length,2);
+    const callsTest=await (await call("call-activity?view=test",99)).json();assert.equal(callsTest.calls.length,1);
+    const callsHistory=await (await call("call-activity?view=history",99)).json();assert.equal(callsHistory.calls.length,2);
+    assert.equal((await pg.query("select count(*)::int n from leads")).rows[0].n,6);
+    assert.equal((await pg.query("select count(*)::int n from voice_call_activity")).rows[0].n,5);
   }finally{await pg.close();}
 });

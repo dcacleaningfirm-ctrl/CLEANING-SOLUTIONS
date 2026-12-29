@@ -43,7 +43,7 @@ test("Calls mode queries phone leads and ignores a slower old all-leads response
   const state = { leadFilters: {source:""}, leadVocab: {} };
   const payload = (value:string) => ({sources:[],statuses:[],leads:[value],page:1,pageSize:50,matchingTotal:120});
   const ctx = vm.createContext({
-    state, document:{getElementById:node}, esc:String, fillLeadSelect(){}, plainOptions(){}, leadStatusChips(){return "";},
+    state, document:{getElementById:node,querySelectorAll:()=>[]}, esc:String, fillLeadSelect(){}, plainOptions(){}, leadStatusChips(){return "";},
     leadsTable: (rows: string[]) => rows.join(""),
     api: (url: string) => {reqs.push(url);return new Promise(resolve => resolves.push(resolve));},
   });
@@ -129,4 +129,15 @@ test("Calls pin controls ship in the app shell, without any token or PIN storage
   assert.match(manager, /id="lf-pin-calls"/);
   assert.match(manager, /!new URLSearchParams\(location.search\).has\("view"\) && callsPinned/);
   assert.match(between("  // A pin is a per-account", "  // ---------- helpers"), /localStorage\.setItem\(key, "1"\)/);
+});
+
+test("active/history/test tabs use explicit server views, preserve filters, and keep calls separate",()=>{
+ const controls=between("  function leadFilterHtml()","  function syncLeadInbox()");
+ for(const view of ["active","history","test"])assert.match(controls,new RegExp('data-lead-view="'+view+'"'));
+ const ctx=vm.createContext({state:{leadFilters:{view:"history",q:"Customer",source:"phone",status:""}},encodeURIComponent});
+ vm.runInContext(between("  function leadQuery()","  var latestLeadListRequest"),ctx);
+ assert.equal(vm.runInContext("leadQuery()",ctx),"?view=history&q=Customer&source=phone");
+ assert.match(api,/view==="active"\?and\(genuineLeadSql,activeStatus\)/);
+ assert.match(api,/callView==="test"/);assert.match(manager,/Calls:.*needs review.*history.*tests/);
+ assert.match(manager,/view:"active"/);assert.match(manager,/callRequest!==latestCallActivityRequest/);
 });

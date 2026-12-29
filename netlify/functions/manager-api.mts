@@ -3618,6 +3618,15 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       const to=(url.searchParams.get("to")||"").trim();
       if(/^\d{4}-\d{2}-\d{2}$/.test(from)) conditions.push(sql`${voiceCallActivity.receivedAt} >= (${from}::date::timestamp at time zone 'America/New_York')`);
       if(/^\d{4}-\d{2}-\d{2}$/.test(to)) conditions.push(sql`${voiceCallActivity.receivedAt} < ((${to}::date+1)::timestamp at time zone 'America/New_York')`);
+      const callView=(url.searchParams.get("view")||"").trim();
+      const callPage=Math.max(1,Math.min(10000,Math.floor(Number(url.searchParams.get("page")))||1));
+      const callBase=conditions.length?and(...conditions):undefined;
+      const callCountRows=await db.select({status:voiceCallActivity.reviewStatus,count:sql<number>`cast(count(*) as int)`}).from(voiceCallActivity).where(callBase).groupBy(voiceCallActivity.reviewStatus);
+      const callCounts={active:0,history:0,test:0};
+      for(const row of callCountRows){const key=row.status==="test"?"test":row.status==="reviewed"||row.status==="not_inquiry"?"history":"active";callCounts[key]+=row.count;}
+      if(callView==="active")conditions.push(sql`${voiceCallActivity.reviewStatus} in ('unreviewed','callback_needed')`);
+      else if(callView==="history")conditions.push(sql`${voiceCallActivity.reviewStatus} in ('reviewed','not_inquiry')`);
+      else if(callView==="test")conditions.push(eq(voiceCallActivity.reviewStatus,"test"));
       const rows=await db.select({
         callSid:voiceCallActivity.callSid,caller:voiceCallActivity.caller,
         receivedAt:voiceCallActivity.receivedAt,updatedAt:voiceCallActivity.updatedAt,
@@ -3627,8 +3636,8 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         leadId:sql<number|null>`(select l.id from leads l where l.source='phone' and lower(l.source_ref)=lower(${voiceCallActivity.callSid}) order by l.id limit 1)`,
         jobId:sql<number|null>`(select l.job_id from leads l where l.source='phone' and lower(l.source_ref)=lower(${voiceCallActivity.callSid}) order by l.id limit 1)`
       }).from(voiceCallActivity).where(conditions.length?and(...conditions):undefined)
-        .orderBy(desc(voiceCallActivity.receivedAt),desc(voiceCallActivity.callSid)).limit(100);
-      return json({calls:rows,limit:100});
+        .orderBy(desc(voiceCallActivity.receivedAt),desc(voiceCallActivity.callSid)).limit(100).offset((callPage-1)*100);
+      return json({calls:rows,limit:100,page:callPage,viewCounts:callCounts,matchingTotal:callView==="active"||callView==="history"||callView==="test"?callCounts[callView]:Object.values(callCounts).reduce((a,b)=>a+b,0)});
     }
 
     const activityMatch=path.match(/^call-activity\/(CA[a-f0-9]{32})$/i);
@@ -3727,7 +3736,11 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       }
 
       const conditions = base.filter((part): part is SQL => Boolean(part));
-      const baseFilter = conditions.length ? and(...conditions) : undefined;
+      const commonFilter = conditions.length ? and(...conditions) : undefined;
+      const view=(url.searchParams.get("view")||"").trim();
+      const activeStatus=sql`${leads.status} in ('new','contacted','estimate_sent')`;
+      const viewFilter=view==="active"?and(genuineLeadSql,activeStatus):view==="history"?and(genuineLeadSql,sql`not (${activeStatus})`):view==="test"?sql`not (${genuineLeadSql})`:undefined;
+      const baseFilter=and(commonFilter,viewFilter);
       const statusFilter =
         status && LEAD_STATUS_VALUES.includes(status) ? eq(leads.status, status) : undefined;
       const listFilter =
@@ -3804,12 +3817,18 @@ const handleManagerRequest = async (req: Request, context: Context) => {
           .offset((page - 1) * pageSize);
 
       const countRows = await db
-        .select({ status: leads.status, count: sql<number>`cast(count(*) as int)` })
+        .select({ status: leads.status, genuine:sql<boolean>`(${genuineLeadSql})`, count: sql<number>`cast(count(*) as int)` })
         .from(leads)
-        .where(baseFilter)
-        .groupBy(leads.status);
+        .where(commonFilter)
+        .groupBy(leads.status,sql`2`);
       const byStatus: Record<string, number> = {};
-      for (const row of countRows) byStatus[row.status] = row.count;
+      const viewCounts={active:0,history:0,test:0};
+      for (const row of countRows) {
+        const category=!row.genuine?"test":["new","contacted","estimate_sent"].includes(row.status)?"active":"history";
+        viewCounts[category]+=row.count;
+        if(view==="active"||view==="history"||view==="test"){if(category!==view)continue;}
+        byStatus[row.status]=(byStatus[row.status]||0)+row.count;
+      }
 
       // The values actually present, so the service and promotion menus only
       // ever offer something that will match a row.
@@ -3847,6 +3866,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         })),
         byStatus,
         total,
+        viewCounts,
         services: serviceRows.map((r) => r.value).filter(Boolean),
         promotions: promoRows.map((r) => r.value).filter(Boolean),
         sources: LEAD_SOURCES,
