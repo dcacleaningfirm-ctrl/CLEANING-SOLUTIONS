@@ -31,8 +31,12 @@ export function activityDetails(state:VoiceCallState):Record<string,unknown> {
   const details:Record<string,unknown>={};
   // This is a scheduler draft, not verified identity or a confirmed quote.
   if(state.customerName)details.customerName=state.customerName.slice(0,120);
-  if(state.service)details.service=state.service;
+  if(state.service)details.service=state.cartServices?.length?state.cartServices.join(", "):state.service;
   if(state.promotionCode)details.promotionCode=state.promotionCode;
+  if(state.city)details.city=state.city;
+  if(state.callbackConfirmed)details.callbackConfirmed=true;
+  if(state.callbackPhone)details.callbackPhone=state.callbackPhone;
+  if(state.reportedSource)details.reportedSource=state.reportedSource;
   if(state.zip && /^\d{5}$/.test(state.zip))details.zip=state.zip;
   if(state.requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(state.requestedDate))details.requestedDate=state.requestedDate;
   if(state.requestedWindow)details.requestedWindow=state.requestedWindow;

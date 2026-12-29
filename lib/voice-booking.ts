@@ -23,6 +23,8 @@ import {
   money,
   quoteForVoiceState,
   stateIsBookable,
+  needsStainNotice,
+  STAIN_NOTICE,
   windowLabel,
   type VoiceCallState
 } from "./voice-agent.js";
@@ -30,6 +32,8 @@ import {
 const ACTIVE_STATUSES = ["scheduled", "en_route", "in_progress"];
 
 function durationFor(state: VoiceCallState): number {
+  if (state.promotionCode==="DUCTDRY525") return 240;
+  if (state.promotionCode==="FIVEDRY229") return 180;
   if (state.service === "duct") return 180;
   if (state.service === "move") return 240;
   return 120;
@@ -149,12 +153,12 @@ export async function voiceDepositPaid(jobId: number, requiredCents: number): Pr
 
 export async function bookVoiceAppointment(state: VoiceCallState) {
   const quote = quoteForVoiceState(state);
-  if (!quote || !stateIsBookable(state)) return { ok:false as const, reason:"This request needs an office quote",officeReview:true };
+  if (!quote || !stateIsBookable(state) || !state.cartReviewed || !state.city || !state.callbackConfirmed || !state.sourceAsked) return { ok:false as const, reason:"This request needs an office quote",officeReview:true };
   const [existing] = await db.select({id:leads.id,jobId:leads.jobId}).from(leads)
     .where(and(eq(leads.source,"phone"),eq(leads.sourceRef,state.callSid))).limit(1);
   if(existing) return {ok:false as const,reason:"This call already has a request. The office will verify the appointment and any deposit link.",officeReview:true};
   const serviceAreaError = await checkServiceAddressText(
-    [state.address, state.zip].filter(Boolean).join(", "), state.zip || undefined
+    [state.address, state.city, state.zip].filter(Boolean).join(", "), state.zip || undefined
   );
   if (serviceAreaError) return { ok: false as const, reason: serviceAreaError.error };
 
@@ -177,6 +181,7 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
     customerName: state.customerName,
     phone: state.callerPhone,
     address: state.address,
+    city: state.city,
     state: "GA",
     zip: state.zip,
     contactMethod: "Phone",
@@ -192,7 +197,7 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
     customerNotes:
       `Booked by DCA automated receptionist. 20% deposit of ${money(quote.depositCents)} is required before confirmation.` +
       (state.petTreatment ? " Pet enzyme and odor treatment requested." : ""),
-    raw: { channel: "voice", callSid: state.callSid, automatedAssistant: true }
+    raw: { channel: "voice", callSid: state.callSid, automatedAssistant: true, requestedServices: state.cartServices || [state.service], callerReportedSource:state.reportedSource || null, callbackConfirmed:state.callbackConfirmed===true, stainNoticeAcknowledged:state.confirmed && needsStainNotice(state.cartServices || [state.service!]) }
   });
 
   if(intake.lead.jobId || !intake.customer) return {ok:false as const,reason:"The office must verify this request.",officeReview:true};
@@ -207,7 +212,7 @@ export async function bookVoiceAppointment(state: VoiceCallState) {
       customerId,assignedTo:fresh.assignedTo || null,serviceType:quote.promotion.name,
       status:"scheduled",priceCents:quote.totalCents,scheduledFor:fresh.at,
       durationMinutes:fresh.durationMinutes,source:"phone",bookedBy:null,address:state.address,
-      notes:`AI voice booking from call ${state.callSid}. Appointment held pending a 20% deposit of ${money(quote.depositCents)}.`
+      notes:`AI voice booking from call ${state.callSid}. Appointment held pending a 20% deposit of ${money(quote.depositCents)}.`+(needsStainNotice(state.cartServices||[state.service!])?" Customer confirmed disclosure: "+STAIN_NOTICE:"")
     }).returning({id:jobs.id});
     await tx.update(leads).set({jobId:job.id,status:"scheduled",updatedAt:new Date()}).where(eq(leads.id,intake.lead.id));
     await tx.insert(jobItems).values(quote.items.map(item=>({...item,jobId:job.id})));

@@ -39,6 +39,7 @@ import {
   validTwilioSignature
 } from "../../lib/twilio-voice.js";
 
+import {cartItems, cartLabel, editVoiceCart, setVoiceCart, cartReviewQuestion, cartDone, contactReviewQuestion, applyContactReview} from "../../lib/voice-cart.js";
 import {activityDetails,queueCallActivity,signedCallIdentity} from "../../lib/voice-call-activity.js";
 
 const STORE = "voice-calls";
@@ -127,9 +128,59 @@ export default async (req: Request, _context: Context) => {
     return twiml(`${gather("I did not hear that. Please say it again.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
   }
 
+  // Cart edits precede any single-service extraction or transfer. An unpriced
+  // mixed cart remains one neutral office-review request, not a paid booking.
+  const edit=editVoiceCart(state,utterance);
+  if(edit && !likelyCommercialRequest(utterance)){
+    state=setVoiceCart(state,edit,utterance);
+    capture();
+    await store.setJSON(callSid,state);
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  if(state.cartReviewPending && !likelyHumanRequest(utterance)){
+    if(cartDone(utterance) && cartItems(state).length){
+      state={...state,cartReviewPending:false,cartReviewed:true,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+      if(state.quoteOnly||state.cartUncertain){
+        const contact=contactReviewQuestion(state);
+        if(contact){state.contactReviewPending=true;await store.setJSON(callSid,state);capture();return twiml(`${gather(contact)}<Redirect method="POST">/api/voice/turn</Redirect>`);}
+        return finishCall(twiml(transfer(SHACOLE_NUMBER,"Your request includes "+cartLabel(cartItems(state))+". The office will provide one itemized quote and confirm availability. I will connect you now.")));
+      }
+      const follow=nextVoiceQuestion(state);
+      if(follow?.startsWith("I have ") && contactReviewQuestion(state)){state.contactReviewPending=true; await store.setJSON(callSid,state);capture();return twiml(`${gather(contactReviewQuestion(state)!)}<Redirect method="POST">/api/voice/turn</Redirect>`);}
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather(follow||"Please tell me more about the requested service.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    state.emptyTurns+=1;state.updatedAt=new Date().toISOString();
+    if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"The office will review your service list and confirm the details.")));
+    await store.setJSON(callSid,state);
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
+  if(state.contactReviewPending && !likelyHumanRequest(utterance)){
+    const changed=applyContactReview(state,utterance);
+    if(changed){
+      state=changed;
+      const question=contactReviewQuestion(state);
+      if(!question){
+        state={...state,contactReviewPending:false,confirmed:false};
+        if(state.callbackDifferent)return finishCall(twiml(transfer(SHACOLE_NUMBER,"Thank you. The office will verify your alternate callback number before sending any payment link.")));
+        if(state.quoteOnly || state.cartUncertain)return finishCall(twiml(transfer(SHACOLE_NUMBER,"Your request includes "+cartLabel(cartItems(state))+". The office will provide one itemized quote and confirm availability. I will connect you now.")));
+        await store.setJSON(callSid,state);capture();
+        return twiml(`${gather(nextVoiceQuestion(state)||"The office will confirm your service details.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+      }
+      await store.setJSON(callSid,state);capture();
+      return twiml(`${gather(question)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+    }
+    state.emptyTurns+=1;state.updatedAt=new Date().toISOString();
+    if(state.emptyTurns>=2)return finishCall(twiml(transfer(SHACOLE_NUMBER,"The office will confirm your contact details.")));
+    await store.setJSON(callSid,state);
+    return twiml(`${gather(contactReviewQuestion(state)||"Please repeat your answer.")}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+
   if (likelyCommercialRequest(utterance)) {
     const detail=explicitVoiceService(utterance);
     state=applyVoicePatch(state,{service:detail || "commercial"},new Date(),utterance);
+    if(edit)state={...state,cartServices:edit.items,quoteOnly:true};
     return finishCall(twiml(
         transfer(
           JAMES_COMMERCIAL_NUMBER,
@@ -148,19 +199,24 @@ export default async (req: Request, _context: Context) => {
   if(menuChoice==="office")return finishCall(twiml(transfer(SHACOLE_NUMBER,"Certainly. I will connect you with the DCA office.")));
   if(hvacQuoteRequest(utterance) || menuChoice==="hvac") {
     state=applyVoicePatch(state,{service:"hvac"},new Date(),utterance);
-    return finishCall(twiml(transfer(SHACOLE_NUMBER,"We can help with HVAC tune-ups, maintenance and repair requests. The office will confirm the scope, technician availability and quote. I will connect you now.")));
+    state={...state,cartServices:cartItems(state),cartReviewPending:true,quoteOnly:true};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather("The office can review HVAC tune-ups, maintenance, repair and refrigerant requests. "+cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
   }
   const residentialMove=residentialMoveReference(utterance);
-  if(residentialMove){state={...applyVoicePatch(state,{service:"move"},new Date(),utterance),quoteOnly:true,confirmed:false};return finishCall(twiml(transfer(SHACOLE_NUMBER,residentialMove+" The office will verify the scope and availability before booking.")));}
+  if(residentialMove){state={...applyVoicePatch(state,{service:"move"},new Date(),utterance),quoteOnly:true,cartServices:["move"],cartReviewPending:true,cartUncertain:true,confirmed:false};await store.setJSON(callSid,state);capture();return twiml(`${gather(residentialMove+" "+cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);}
   const offer=namedVoicePromotion(utterance);
   if(offer) {
     state={...applyVoicePatch(state,{service:promotionService(offer)},new Date(),utterance),promotionCode:offer.code,quoteOnly:true,confirmed:false};
-    return finishCall(twiml(transfer(SHACOLE_NUMBER,officePromoMessage(offer))));
+    state={...state,cartServices:cartItems(state),cartReviewPending:true,cartUncertain:true};await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(officePromoMessage(offer).replace(" I will connect you now.","")+" "+cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
   }
   const serviceRequest=explicitVoiceService(utterance);
   if(serviceRequest && quoteOnlyService(serviceRequest)) {
     state={...applyVoicePatch(state,{service:serviceRequest},new Date(),utterance),quoteOnly:true,confirmed:false};
-    return finishCall(twiml(transfer(SHACOLE_NUMBER,quoteOnlyServiceMessage(serviceRequest))));
+    state={...state,cartServices:cartItems(state),cartReviewPending:true,confirmed:false};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
   }
   const scopeQuestion = nextVoiceQuestion(state);
   if (unsupportedVoiceScope(utterance) || (scopeQuestion?.startsWith("Is this one") && /^(?:no|nope|not sure|unsure|unknown)\b/i.test(utterance))) {
@@ -210,19 +266,22 @@ export default async (req: Request, _context: Context) => {
 
   // A yes to any earlier question must not accidentally confirm the whole job.
   const wasFinalConfirmation = currentQuestion.startsWith("I have ");
-  if (!wasFinalConfirmation) patch.confirmed = false;
+  if (!wasFinalConfirmation || !/^(?:yes|yeah|yep|correct|confirm|confirmed|that is correct|that's correct|that is right|that's right|yes please)[.! ]*$/i.test(utterance.trim())) patch.confirmed = false;
   state = applyVoicePatch(state, patch, new Date(), utterance);
   capture();
   if(state.petTreatment || quoteOnlyService(state.service)){
-    state={...state,quoteOnly:true,confirmed:false};
-    return finishCall(twiml(transfer(SHACOLE_NUMBER,quoteOnlyServiceMessage(state.petTreatment?"pet_odor":state.service!))));
+    const items=cartItems(state);if(state.petTreatment&&!items.includes("pet_odor"))items.push("pet_odor");
+    state={...state,cartServices:items,cartReviewPending:true,quoteOnly:true,confirmed:false};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
   }
 
-  if (state.turn >= 12) {
+  if (state.turn >= 22) {
     return finishCall(twiml(transfer(SHACOLE_NUMBER, "I want to make sure this is handled correctly. I will connect you with the DCA office for live support."))
     );
   }
 
+  if(state.confirmed && (!state.cartReviewed || !state.city || !state.callbackConfirmed || !state.sourceAsked))state.confirmed=false;
   if (stateIsBookable(state)) {
     try {
       const booked = await bookVoiceAppointment(state);
@@ -272,6 +331,16 @@ export default async (req: Request, _context: Context) => {
   }
 
   const question = nextVoiceQuestion(state);
+  if(question?.startsWith("I have ") && !state.cartReviewed){
+    state={...state,cartServices:cartItems(state),cartReviewPending:true,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(cartReviewQuestion(state))}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
+  if(question?.startsWith("I have ") && contactReviewQuestion(state)){
+    state={...state,contactReviewPending:true,confirmed:false,turn:state.turn+1,updatedAt:new Date().toISOString()};
+    await store.setJSON(callSid,state);capture();
+    return twiml(`${gather(contactReviewQuestion(state)!)}<Redirect method="POST">/api/voice/turn</Redirect>`);
+  }
   if (!question) {
     return finishCall(twiml(
         transfer(

@@ -24,6 +24,17 @@ export interface VoiceCallState {
   carpetAreas: number | null;
   fixedScopeConfirmed?: boolean;
   quoteOnly?: boolean;
+  cartServices?: VoiceService[];
+  cartReviewPending?: boolean;
+  cartUncertain?: boolean;
+  cartReviewed?: boolean;
+  contactReviewPending?: boolean;
+  city?: string;
+  callbackConfirmed?: boolean;
+  callbackDifferent?: boolean;
+  callbackPhone?: string;
+  sourceAsked?: boolean;
+  reportedSource?: string;
   petTreatment: boolean | null;
   zip: string | null;
   address: string | null;
@@ -418,7 +429,10 @@ export function defaultPromotionFor(service: VoiceService | null): Promotion | n
 }
 
 export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
-  if (state.quoteOnly || quoteOnlyService(state.service)) return null;
+  if (state.quoteOnly || quoteOnlyService(state.service) || state.cartReviewPending || state.cartUncertain || state.callbackDifferent || state.contactReviewPending) return null;
+  const cart=state.cartServices;
+  if(cart && (cart.length===0 || (cart.length===1 && cart[0]!==state.service)))return null;
+  if(cart && cart.length>1 && !(cart.length===2 && cart.includes("dryer") && ((cart.includes("carpet") && state.promotionCode==="FIVEDRY229" && Boolean(state.carpetAreas && state.carpetAreas<=5))||(cart.includes("duct") && state.promotionCode==="DUCTDRY525"))))return null;
   const promotion = state.promotionCode
     ? voicePromotion(state.promotionCode)
     : defaultPromotionFor(state.service);
@@ -488,17 +502,15 @@ export function nextVoiceQuestion(state: VoiceCallState): string | null {
   return null;
 }
 
+export const STAIN_NOTICE="All stains and dye to fabrics are not guaranteed to be removed from all materials.";
+export function needsStainNotice(services:VoiceService[]):boolean{return services.some(x=>["carpet","upholstery","rug","mattress","luxury_furniture","restoration","combo","pet_odor"].includes(x));}
 export function confirmationQuestion(state: VoiceCallState): string {
-  const quote = quoteForVoiceState(state);
-  if (!quote) return "The DCA office needs to review this request. Would you like live support now?";
-  const pet = state.petTreatment ? " including pet enzyme and odor treatment" : "";
-  return `I have ${quote.promotion.name}${pet} at ${state.address}, ZIP ${state.zip}, for ${
-    state.requestedDate
-  } in the ${windowLabel(state.requestedWindow)}. The planning total is ${money(
-    quote.totalCents
-  )}, including the ${money(ENVMT_CENTS)} environmental fee. A 20 percent deposit of ${money(
-    quote.depositCents
-  )} is required before the appointment is confirmed. Is all of that correct?`;
+ const quote=quoteForVoiceState(state);
+ if(!quote)return "The DCA office needs to review this request. Would you like live support now?";
+ const scope=quote.promotion.summary;
+ const lineItems=quote.items.map(item=>item.label+", "+money(item.amountCents)).join("; ");
+ const disclosure=needsStainNotice(state.cartServices||[state.service!])?" "+STAIN_NOTICE:"";
+ return `I have ${quote.promotion.name}. ${scope} ${state.carpetAreas?"Carpet areas requested: "+state.carpetAreas+". ":""}Itemized order: ${lineItems}. Your service address is ${state.address}, ${state.city||""}, ZIP ${state.zip}, for ${state.requestedDate} in the ${windowLabel(state.requestedWindow)}. The planning total is ${money(quote.totalCents)} including the environmental fee. A 20 percent deposit of ${money(quote.depositCents)} is required before the appointment is confirmed.${disclosure} Please explicitly confirm this entire order and appointment. Is all of that correct?`;
 }
 
 export function windowLabel(value: ArrivalWindow | null): string {

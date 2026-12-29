@@ -1353,7 +1353,11 @@
           if(details.customerName)pieces.push("Name: "+details.customerName);
           if(details.service)pieces.push("Service: "+details.service);
           if(details.promotionCode)pieces.push("Offer: "+details.promotionCode);
+          if(details.city)pieces.push("Service city (caller reported): "+details.city);
           if(details.zip)pieces.push("ZIP: "+details.zip);
+          if(details.callbackConfirmed)pieces.push("Caller confirmed callback number");
+          if(details.callbackPhone)pieces.push("Alternate callback (unverified): "+details.callbackPhone);
+          if(details.reportedSource)pieces.push("Caller-reported source: "+details.reportedSource);
           if(details.requestedDate)pieces.push("Preferred date: "+details.requestedDate);
           var missed=["no-answer","busy","failed","canceled"].indexOf(row.carrierStatus)>=0 ||
             ["no-answer","busy","failed","canceled"].indexOf(row.dialStatus)>=0;
