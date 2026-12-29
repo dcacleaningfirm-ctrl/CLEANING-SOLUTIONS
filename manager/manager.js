@@ -1218,7 +1218,7 @@
       '<div class="lead-intake-controls"><label class="field"><span>Queue order</span><select id="lf-sort">' +
       '<option value="priority">Office intake priorities</option><option value="newest">Newest first</option></select></label>' +
       '<p class="hint">Due callbacks first, then incomplete requests and new inquiries. Open any lead for its intake checklist. Closed and test records stay visible for history.</p></div>' +
-      '<p id="lf-call-help" class="lead-inbox-note" hidden>Calls already logged in DCA Pro appear here. ' +
+      '<p id="lf-call-help" class="lead-inbox-note" hidden>Verified Twilio call activity appears separately from confirmed phone inquiries. ' +
       '<a href="https://voice.google.com/" target="_blank" rel="noopener noreferrer">Open Google Voice call history</a> ' +
       'to check the office line, then log a verified incoming service inquiry. Ordinary calls can still be noted separately. No automatic Google Voice sync.</p>' +
       '<details class="lead-inbox-filters"><summary>Filters</summary><div class="filter-grid">' +
@@ -1325,12 +1325,58 @@
       document.getElementById("lf-attention").value = state.leadFilters.attention;
       document.getElementById("lf-sort").value = state.leadFilters.sort || "newest";
       list.innerHTML =
-        leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
+        (state.leadFilters.source === "phone" ? '<div id="voice-call-activity"><div class="loading">Loading signed call activity…</div></div><h2 class="section-title">Phone inquiry records</h2>' : "") + leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
+      if (state.leadFilters.source === "phone") loadCallActivity(request);
       if (d.openFailures) renderIntakeFailures();
     }).catch(function (error) {
       if (request !== latestLeadListRequest || !list.isConnected) return;
       list.innerHTML = '<p class="empty">Could not load the inbox: ' + esc(error.message || "Please try again.") +
         '</p><button class="btn btn-ghost btn-sm" type="button" data-lead-page="' + requestedPage + '">Retry</button>';
+    });
+  }
+
+  function loadCallActivity(request) {
+    var box=document.getElementById("voice-call-activity");
+    if(!box)return;
+    var f=state.leadFilters;
+    var query=["q","from","to"].filter(function(k){return f[k];}).map(function(k){return k+"="+encodeURIComponent(f[k]);}).join("&");
+    api("call-activity"+(query?"?"+query:"")).then(function(data){
+      if(request!==latestLeadListRequest||!box.isConnected)return;
+      var statusNames={received:"Received (final status unknown)",queued:"Queued",initiated:"Initiated",ringing:"Ringing", "in-progress":"In progress",completed:"Carrier completed","no-answer":"No answer",busy:"Busy",failed:"Failed",canceled:"Canceled"};
+      var reviewNames={unreviewed:"Not reviewed",callback_needed:"Callback needed",reviewed:"Reviewed",test:"Test call",not_inquiry:"Not an inquiry"};
+      var routes={unknown:"Route not verified",receptionist:"Automated receptionist",office:"Office transfer",james:"James transfer"};
+      var rows=data.calls||[];
+      box.innerHTML='<section class="card call-activity-card"><div class="row-between"><h2 class="section-title">Signed Twilio call activity</h2><span class="pill">'+rows.length+' shown</span></div>'+
+        '<p class="hint">Carrier activity, not automatically a customer or a lead. Acquisition source unknown. Carrier completed does not prove a human answered. Scheduler details are unconfirmed. First captured time (not necessarily start time). Last 100 matches; review test calls and callback needs here.</p>'+
+        (rows.length?'<div class="call-activity-grid">'+rows.map(function(row){
+          var details=row.details||{}, pieces=[];
+          if(details.customerName)pieces.push("Name: "+details.customerName);
+          if(details.service)pieces.push("Service: "+details.service);
+          if(details.promotionCode)pieces.push("Offer: "+details.promotionCode);
+          if(details.zip)pieces.push("ZIP: "+details.zip);
+          if(details.requestedDate)pieces.push("Preferred date: "+details.requestedDate);
+          var missed=["no-answer","busy","failed","canceled"].indexOf(row.carrierStatus)>=0 ||
+            ["no-answer","busy","failed","canceled"].indexOf(row.dialStatus)>=0;
+          var next=row.reviewStatus==="unreviewed"&&missed?" · Review for callback":"";
+          return '<article class="call-activity-item"><strong>'+esc(row.caller)+'</strong><small>'+esc(fmtDate(row.receivedAt))+'</small>'+
+            '<p>'+esc(statusNames[row.carrierStatus]||row.carrierStatus)+(row.durationSeconds!==null?" · "+esc(row.durationSeconds)+"s":"")+'</p>'+
+            '<small>'+esc(routes[row.route]||"Route not verified")+(row.dialStatus?" · Transfer: "+esc(statusNames[row.dialStatus]||row.dialStatus):"")+'</small>'+
+            (pieces.length?'<p class="muted">Unconfirmed details: '+esc(pieces.join(" · "))+'</p>':'')+
+            '<p><strong>'+esc(reviewNames[row.reviewStatus]||"Not reviewed")+esc(next)+'</strong></p>'+
+            (row.reviewNote?'<p class="muted">'+esc(row.reviewNote)+'</p>':'')+
+            '<div class="btn-row">'+(row.leadId?'<button type="button" class="btn btn-ghost btn-sm" data-lead="'+Number(row.leadId)+'">Open linked request #'+Number(row.leadId)+'</button>':'<span class="muted">No linked inquiry</span>')+
+            (row.jobId?'<span class="muted">Job #'+Number(row.jobId)+'</span>':'')+
+            '<button type="button" class="btn btn-ghost btn-sm" data-call-review="'+esc(row.callSid)+'">Review call</button></div></article>';
+        }).join("")+'</div>':'<p class="empty">No signed Twilio activity captured yet. Google Voice calls outside Twilio must still be checked and logged manually.</p>')+'</section>';
+      box.querySelectorAll("[data-call-review]").forEach(function(button){button.addEventListener("click",function(){
+        var row=rows.find(function(r){return r.callSid===button.dataset.callReview;});if(!row)return;
+        openModal("Review call activity",'<p class="hint">Review only; this does not create a request, customer, booking or payment.</p><label class="field"><span>Status</span><select id="call-review-status">'+Object.keys(reviewNames).map(function(key){return '<option value="'+esc(key)+'"'+(key===row.reviewStatus?" selected":"")+'>'+esc(reviewNames[key])+'</option>';}).join("")+'</select></label><label class="field"><span>Office note (optional)</span><textarea id="call-review-note" maxlength="500">'+esc(row.reviewNote||"")+'</textarea></label>',function(){
+          return api("call-activity/"+encodeURIComponent(row.callSid),{method:"PATCH",body:{reviewStatus:val("call-review-status"),reviewNote:val("call-review-note")}}).then(function(){loadLeadList();return "Call review saved.";});
+        });
+      });});
+    }).catch(function(error){
+      if(request!==latestLeadListRequest||!box.isConnected)return;
+      box.innerHTML='<section class="card"><h2 class="section-title">Verified call activity</h2><p class="hint warn">Call activity unavailable: '+esc(error.message||"Try again.")+'</p></section>';
     });
   }
 

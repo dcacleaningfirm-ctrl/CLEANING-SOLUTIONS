@@ -8,6 +8,8 @@ import {
   validTwilioSignature
 } from "../../lib/twilio-voice.js";
 
+import {dialActivity,queueCallActivity} from "../../lib/voice-call-activity.js";
+
 const MISSED_STATUSES = new Set(["busy", "no-answer", "failed", "canceled"]);
 
 export default async (req: Request, _context: Context) => {
@@ -23,6 +25,7 @@ export default async (req: Request, _context: Context) => {
   }
 
   const dialStatus = String(params.get("DialCallStatus") || "").trim().toLowerCase();
+  queueCallActivity(_context,dialActivity(params,1,MISSED_STATUSES.has(dialStatus)?"james":undefined));
   if (!MISSED_STATUSES.has(dialStatus)) return twiml("<Hangup/>");
 
   return twiml(

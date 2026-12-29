@@ -25,6 +25,8 @@ import {
   validTwilioSignature
 } from "../../lib/twilio-voice.js";
 
+import {activityDetails,queueCallActivity,signedCallIdentity} from "../../lib/voice-call-activity.js";
+
 const STORE = "voice-calls";
 
 function atlantaToday(now = new Date()): string {
@@ -40,11 +42,6 @@ function atlantaToday(now = new Date()): string {
       return all;
     }, {});
   return `${parts.year}-${parts.month}-${parts.day}`;
-}
-
-async function finish(store: ReturnType<typeof getStore>, callSid: string, response: Response) {
-  await store.delete(callSid).catch(() => undefined);
-  return response;
 }
 
 export default async (req: Request, _context: Context) => {
@@ -66,21 +63,22 @@ export default async (req: Request, _context: Context) => {
     state = newVoiceCall(callSid, caller);
   }
 
+  const identity=signedCallIdentity(params);
+  const capture=(route?:"office"|"james")=>{if(identity)queueCallActivity(_context,{...identity,route:route||"receptionist",detailTurn:state!.turn,details:activityDetails(state!)});};
+  const finishCall=async(response:Response)=>{
+    const xml=await response.clone().text();
+    const route=xml.includes("<Number>"+JAMES_COMMERCIAL_NUMBER+"</Number>")?"james":xml.includes("<Number>"+SHACOLE_NUMBER+"</Number>")?"office":undefined;
+    capture(route); await store.delete(callSid).catch(()=>undefined); return response;
+  };
   const utterance = String(params.get("SpeechResult") || params.get("Digits") || "").trim();
   if (state.pendingJobId && state.pendingDepositCents) {
     if (likelyHumanRequest(utterance) || utterance === "2") {
-      return finish(
-        store,
-        callSid,
-        twiml(transfer(SHACOLE_NUMBER, "I will connect you with the DCA office for live support."))
+      return finishCall(twiml(transfer(SHACOLE_NUMBER, "I will connect you with the DCA office for live support."))
       );
     }
     const paid = await voiceDepositPaid(state.pendingJobId, state.pendingDepositCents).catch(() => false);
     if (paid) {
-      return finish(
-        store,
-        callSid,
-        twiml(
+      return finishCall(twiml(
           `${say(
             "Thank you! Your deposit has been received. The DCA office will contact you to confirm your exact appointment time. You will also receive a text receipt. Have a wonderful day!"
           )}<Hangup/>`
@@ -90,10 +88,7 @@ export default async (req: Request, _context: Context) => {
     state.depositChecks += 1;
     state.updatedAt = new Date().toISOString();
     if (state.depositChecks >= 2) {
-      return finish(
-        store,
-        callSid,
-        twiml(
+      return finishCall(twiml(
           `${say(
             "Your secure deposit link remains active in your text messages. After payment is received, the DCA office will contact you to confirm the appointment time. Thank you for calling DCA Cleaning Solutions!"
           )}<Hangup/>`
@@ -111,10 +106,7 @@ export default async (req: Request, _context: Context) => {
     state.emptyTurns += 1;
     state.updatedAt = new Date().toISOString();
     if (state.emptyTurns >= 2) {
-      return finish(
-        store,
-        callSid,
-        twiml(transfer(SHACOLE_NUMBER, "I could not hear a response. I will connect you with the DCA office for live support."))
+      return finishCall(twiml(transfer(SHACOLE_NUMBER, "I could not hear a response. I will connect you with the DCA office for live support."))
       );
     }
     await store.setJSON(callSid, state);
@@ -122,10 +114,7 @@ export default async (req: Request, _context: Context) => {
   }
 
   if (likelyCommercialRequest(utterance)) {
-    return finish(
-      store,
-      callSid,
-      twiml(
+    return finishCall(twiml(
         transfer(
           JAMES_COMMERCIAL_NUMBER,
           "Thank you. I will connect you with James Alston, who handles DCA commercial services and quotes."
@@ -135,10 +124,7 @@ export default async (req: Request, _context: Context) => {
   }
 
   if (likelyHumanRequest(utterance)) {
-    return finish(
-      store,
-      callSid,
-      twiml(transfer(SHACOLE_NUMBER, "Certainly. I will connect you with the DCA office for live support."))
+    return finishCall(twiml(transfer(SHACOLE_NUMBER, "Certainly. I will connect you with the DCA office for live support."))
     );
   }
 
@@ -163,17 +149,11 @@ export default async (req: Request, _context: Context) => {
   }
 
   if (patch.wantsToEnd) {
-    return finish(
-      store,
-      callSid,
-      twiml(`${say("Thanks for calling DCA Cleaning Solutions. Have a wonderful day!")}<Hangup/>`)
+    return finishCall(twiml(`${say("Thanks for calling DCA Cleaning Solutions. Have a wonderful day!")}<Hangup/>`)
     );
   }
   if (patch.wantsCommercial) {
-    return finish(
-      store,
-      callSid,
-      twiml(
+    return finishCall(twiml(
         transfer(
           JAMES_COMMERCIAL_NUMBER,
           "Thank you. I will connect you with James Alston, who handles DCA commercial services and quotes."
@@ -182,10 +162,7 @@ export default async (req: Request, _context: Context) => {
     );
   }
   if (patch.wantsHuman) {
-    return finish(
-      store,
-      callSid,
-      twiml(transfer(SHACOLE_NUMBER, "I will connect you with the DCA office for live support."))
+    return finishCall(twiml(transfer(SHACOLE_NUMBER, "I will connect you with the DCA office for live support."))
     );
   }
 
@@ -193,12 +170,10 @@ export default async (req: Request, _context: Context) => {
   const wasFinalConfirmation = currentQuestion.startsWith("I have ");
   if (!wasFinalConfirmation) patch.confirmed = false;
   state = applyVoicePatch(state, patch, new Date(), utterance);
+  capture();
 
   if (state.turn >= 12) {
-    return finish(
-      store,
-      callSid,
-      twiml(transfer(SHACOLE_NUMBER, "I want to make sure this is handled correctly. I will connect you with the DCA office for live support."))
+    return finishCall(twiml(transfer(SHACOLE_NUMBER, "I want to make sure this is handled correctly. I will connect you with the DCA office for live support."))
     );
   }
 
@@ -207,10 +182,7 @@ export default async (req: Request, _context: Context) => {
       const booked = await bookVoiceAppointment(state);
       if (booked.ok) {
         if ("customerSms" in booked && booked.customerSms && !booked.customerSms.ok) {
-          return finish(
-            store,
-            callSid,
-            twiml(
+          return finishCall(twiml(
               transfer(
                 SHACOLE_NUMBER,
                 "I saved your request, but I could not deliver the secure deposit link. I will connect you with the DCA office for live support."
@@ -242,10 +214,7 @@ export default async (req: Request, _context: Context) => {
       );
     } catch (error) {
       console.error("voice booking failed", error);
-      return finish(
-        store,
-        callSid,
-        twiml(
+      return finishCall(twiml(
           transfer(
             SHACOLE_NUMBER,
             "I could not safely place the appointment on the calendar. I will connect you with the DCA office for live support."
@@ -257,10 +226,7 @@ export default async (req: Request, _context: Context) => {
 
   const question = nextVoiceQuestion(state);
   if (!question) {
-    return finish(
-      store,
-      callSid,
-      twiml(
+    return finishCall(twiml(
         transfer(
           SHACOLE_NUMBER,
           "This request needs a custom quote. I will connect you with the DCA office for live support."

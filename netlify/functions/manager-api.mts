@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import {callReviewStatuses} from "../../lib/voice-call-activity.js";
 import { storeOfficeCall } from "../../lib/google-voice-call-store.js";
 import { GV_CALL_FORM, GV_CALL_PREFIX, GV_SOURCES, isOfficeCall, matchesOfficeCustomer, officePhone, readOfficeCall, readOfficeCallSource } from "../../lib/google-voice-call.js";
 import { alertJobAssignment, queueOfficeRecordedPaymentAlert, queueOwnerActivity } from "../../lib/owner-push.js";
@@ -24,7 +25,8 @@ import {
   leads,
   notifications,
   payments,
-  securityEvents
+  securityEvents,
+  voiceCallActivity
 } from "../../db/schema.js";
 import {
   generateTempPin,
@@ -3598,6 +3600,50 @@ const handleManagerRequest = async (req: Request, context: Context) => {
           .where(eq(intakeFailures.id, id));
         return json({ error: `That import failed again: ${message}` }, { status: 502 });
       }
+    }
+
+    // Signed carrier activity is not a new lead, booking, or marketing source.
+    // Use the existing office leads permission; field staff cannot see callers.
+    if (path === "call-activity" && method === "GET") {
+      if (!allows("leads")) return denied("the request queue");
+      const q=(url.searchParams.get("q")||"").trim().slice(0,80);
+      const digits=q.replace(/\D/g,"");
+      const conditions=[];
+      if(q) conditions.push(or(
+        ilike(voiceCallActivity.caller,"%"+q.replace(/[\\%_]/g,"\\$&")+"%"),
+        digits.length>=3?sql`regexp_replace(${voiceCallActivity.caller},'[^0-9]','','g') like ${"%"+digits+"%"}`:undefined,
+        ilike(sql`coalesce(${voiceCallActivity.details}->>'customerName','')`,"%"+q.replace(/[\\%_]/g,"\\$&")+"%")
+      ));
+      const from=(url.searchParams.get("from")||"").trim();
+      const to=(url.searchParams.get("to")||"").trim();
+      if(/^\d{4}-\d{2}-\d{2}$/.test(from)) conditions.push(sql`${voiceCallActivity.receivedAt} >= (${from}::date::timestamp at time zone 'America/New_York')`);
+      if(/^\d{4}-\d{2}-\d{2}$/.test(to)) conditions.push(sql`${voiceCallActivity.receivedAt} < ((${to}::date+1)::timestamp at time zone 'America/New_York')`);
+      const rows=await db.select({
+        callSid:voiceCallActivity.callSid,caller:voiceCallActivity.caller,
+        receivedAt:voiceCallActivity.receivedAt,updatedAt:voiceCallActivity.updatedAt,
+        carrierStatus:voiceCallActivity.carrierStatus,durationSeconds:voiceCallActivity.durationSeconds,
+        route:voiceCallActivity.route,dialStatus:voiceCallActivity.dialStatus,details:voiceCallActivity.details,
+        reviewStatus:voiceCallActivity.reviewStatus,reviewNote:voiceCallActivity.reviewNote,
+        leadId:sql<number|null>`(select l.id from leads l where l.source='phone' and lower(l.source_ref)=lower(${voiceCallActivity.callSid}) order by l.id limit 1)`,
+        jobId:sql<number|null>`(select l.job_id from leads l where l.source='phone' and lower(l.source_ref)=lower(${voiceCallActivity.callSid}) order by l.id limit 1)`
+      }).from(voiceCallActivity).where(conditions.length?and(...conditions):undefined)
+        .orderBy(desc(voiceCallActivity.receivedAt),desc(voiceCallActivity.callSid)).limit(100);
+      return json({calls:rows,limit:100});
+    }
+
+    const activityMatch=path.match(/^call-activity\/(CA[a-f0-9]{32})$/i);
+    if(activityMatch && method==="PATCH") {
+      if (!allows("leads")) return denied("the request queue");
+      const body=(await req.json().catch(()=>({}))) as Record<string,unknown>;
+      if(typeof body.reviewStatus!=="string" || !callReviewStatuses.includes(body.reviewStatus as typeof callReviewStatuses[number]) ||
+         (body.reviewNote!==undefined && typeof body.reviewNote!=="string"))
+        return json({error:"Choose a valid activity review status."},{status:400});
+      const sid="CA"+activityMatch[1].slice(2).toLowerCase();
+      const [updated]=await db.update(voiceCallActivity).set({
+        reviewStatus:body.reviewStatus,reviewNote:typeof body.reviewNote==="string"?body.reviewNote.trim().slice(0,500):null,
+        reviewedBy:account.id,reviewedAt:new Date()
+      }).where(eq(voiceCallActivity.callSid,sid)).returning({callSid:voiceCallActivity.callSid});
+      return updated?json({ok:true}):json({error:"Call activity not found."},{status:404});
     }
 
     if (path === "leads" && method === "GET") {

@@ -1424,3 +1424,9 @@ tbody tr.clickable:hover { background: var(--surface-2); }
 .lead-intake-cell .intake-closed { color: var(--muted); }
 .lead-intake-drawer { margin: .8rem 0; padding: .8rem; }
 .lead-intake-drawer .lead-intake-cell { max-width: none; margin-bottom: .4rem; }
+
+.call-activity-card{margin-bottom:1rem;}
+.call-activity-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:.75rem;}
+.call-activity-item{padding:.8rem;border:1px solid var(--border,#d8d8d8);border-radius:8px;min-width:0;overflow-wrap:anywhere;}
+.call-activity-item>strong,.call-activity-item>small{display:block;}
+.call-activity-item>p{margin:.45rem 0;}

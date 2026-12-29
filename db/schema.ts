@@ -916,3 +916,22 @@ export const sourceFunnelEvents = pgTable(
     index("source_funnel_events_recorded_at_idx").on(table.recordedAt)
   ]
 );
+
+// Signed provider call activity is deliberately separate from confirmed leads.
+export const voiceCallActivity = pgTable("voice_call_activity", {
+  callSid: text("call_sid").primaryKey(),
+  caller: text().notNull(),
+  receivedAt: timestamp("received_at", {withTimezone:true}).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", {withTimezone:true}).notNull().defaultNow(),
+  carrierStatus: text("carrier_status").notNull().default("received"),
+  durationSeconds: integer("duration_seconds"),
+  route: text().notNull().default("unknown"),
+  dialStatus: text("dial_status"),
+  dialStage: integer("dial_stage").notNull().default(0),
+  detailTurn: integer("detail_turn").notNull().default(-1),
+  details: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  reviewStatus: text("review_status").notNull().default("unreviewed"),
+  reviewNote: text("review_note"),
+  reviewedBy: integer("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at", {withTimezone:true})
+}, table=>[index("voice_call_activity_time_idx").on(table.receivedAt,table.callSid)]);

@@ -10,6 +10,8 @@ import {
   validTwilioSignature
 } from "../../lib/twilio-voice.js";
 
+import {queueCallActivity,signedCallIdentity} from "../../lib/voice-call-activity.js";
+
 const STORE = "voice-calls";
 
 export default async (req: Request, context: Context) => {
@@ -35,6 +37,9 @@ export default async (req: Request, context: Context) => {
   const caller = String(params.get("From") || "").trim();
   if (!callSid || !caller) return twiml("<Hangup/>", 400);
 
+  const activity=signedCallIdentity(params);
+  if(activity)queueCallActivity(context,{...activity,route:"receptionist"});
+
   // This is signed provider evidence of an incoming call, not of an answered
   // call or a paid-ad source. Capture once without delaying the greeting or
   // changing any routing/notification behavior.
@@ -47,7 +52,7 @@ export default async (req: Request, context: Context) => {
 
   try {
     const state = newVoiceCall(callSid, caller);
-    await getStore({ name: STORE, consistency: "strong" }).setJSON(callSid, state);
+    await getStore({ name: STORE, consistency: "strong" }).setJSON(callSid, state, {onlyIfNew:true});
     // Never hold up or interrupt the greeting for a notification.
     if (typeof context.waitUntil === "function") context.waitUntil(Promise.resolve().then(async () => {
       const claim = await getStore({name:"voice-incoming-alerts",consistency:"strong"}).setJSON(callSid,true,{onlyIfNew:true});
