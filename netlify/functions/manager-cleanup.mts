@@ -28,13 +28,40 @@ class ProtectedPaymentHistory extends Error {}
 const CLOVER_HISTORY = ["clover", "clover_invoice", "clover_refund"];
 // Share the exact per-job lock taken by every card/manual collection and
 // refund reconciliation; never delete a durable replay reservation.
-async function lockTestJob(tx:any, jobId:number) {
+async function lockPaymentJob(tx:any, jobId:number) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"invoice-payment:" + jobId}))`);
+}
+async function assertNoProtectedPaymentHistory(tx:any, jobId:number) {
   const [processor] = await tx.select({id:payments.id}).from(payments)
     .where(and(eq(payments.jobId,jobId),inArray(payments.provider,CLOVER_HISTORY))).limit(1);
   const [reservation] = await tx.select({id:jobEvents.id}).from(jobEvents)
     .where(and(eq(jobEvents.jobId,jobId),or(inArray(jobEvents.kind,["custom_charge_reservation","custom_charge_key"]),and(eq(jobEvents.kind,"job_payment_key"),sql`split_part(${jobEvents.message},':',5)='card'`)))).limit(1);
   if(processor || reservation) throw new ProtectedPaymentHistory("This job contains Clover or payment-reservation history. Do not delete it or charge again; reconcile it first.");
+}
+async function lockTestJob(tx:any, jobId:number) {
+  await lockPaymentJob(tx, jobId);
+  await assertNoProtectedPaymentHistory(tx, jobId);
+}
+const MANUAL_TENDERS = new Set(["cash","check","ach","zelle","cashapp","venmo","paypal"]);
+// Only a local, paid non-card tender with no processor reference can be
+// corrected on a real job containing valid card payment history.
+function isUnreceivedManualTender(payment: { provider:string; providerRef:string|null; method:string; status:string; amountCents:number }) {
+  return payment.provider === "manual" && payment.providerRef === null &&
+    payment.status === "paid" && payment.amountCents > 0 && MANUAL_TENDERS.has(payment.method);
+}
+async function assertNoUnsettledCardOperation(tx:any, jobId:number) {
+  const [pending] = await tx.select({id:payments.id}).from(payments)
+    .where(and(eq(payments.jobId,jobId),inArray(payments.provider,CLOVER_HISTORY),inArray(payments.status,["processing","unknown"]))).limit(1);
+  const [customReservation] = await tx.select({id:jobEvents.id}).from(jobEvents)
+    .where(and(eq(jobEvents.jobId,jobId),inArray(jobEvents.kind,["custom_charge_reservation","custom_charge_key"]))).limit(1);
+  if(pending || customReservation) throw new ProtectedPaymentHistory("An unresolved processor operation may exist. Reconcile it before correcting manual tender.");
+  const cardMarkers = await tx.select({message:jobEvents.message}).from(jobEvents)
+    .where(and(eq(jobEvents.jobId,jobId),eq(jobEvents.kind,"job_payment_key"),sql`split_part(${jobEvents.message},':',5)='card'`));
+  for(const marker of cardMarkers) {
+    const [attempt] = await tx.select({status:payments.status}).from(payments)
+      .where(and(eq(payments.jobId,jobId),eq(payments.reference,"inv:"+marker.message.split(":")[3]))).limit(1);
+    if(!attempt || !["paid","failed"].includes(attempt.status)) throw new ProtectedPaymentHistory("A card attempt is awaiting verification. Reconcile it before correcting manual tender.");
+  }
 }
 const ALLOWED_TYPES = new Set(["lead", "job", "payment", "customer"]);
 
@@ -108,7 +135,7 @@ async function clearLead(tx: any, leadId: number) {
   return { found: true, jobsDeleted, paymentsDeleted, customerId: lead.customerId, removedPhotoLeadIds:[leadId] };
 }
 
-async function clearPayment(tx: any, paymentId: number) {
+async function clearPayment(tx: any, paymentId: number, employeeId: number) {
   const [payment] = await tx
     .select({ id: payments.id, jobId: payments.jobId, amountCents: payments.amountCents, provider: payments.provider, providerRef: payments.providerRef })
     .from(payments)
@@ -116,13 +143,24 @@ async function clearPayment(tx: any, paymentId: number) {
     .limit(1);
   if (!payment) return { found: false };
 
-  await lockTestJob(tx,payment.jobId);
-  // Re-read after the lock rather than deleting stale information.
-  const [locked] = await tx.select({id:payments.id,provider:payments.provider}).from(payments).where(eq(payments.id,paymentId)).limit(1);
-  if(!locked) return {found:false};
+  await lockPaymentJob(tx,payment.jobId);
+  // Re-read the exact tender while holding the shared per-job lock.
+  const [locked] = await tx.select({id:payments.id,jobId:payments.jobId,provider:payments.provider,providerRef:payments.providerRef,method:payments.method,status:payments.status,amountCents:payments.amountCents}).from(payments).where(eq(payments.id,paymentId)).limit(1);
+  if(!locked || locked.jobId !== payment.jobId) return {found:false};
   if(CLOVER_HISTORY.includes(locked.provider)) throw new ProtectedPaymentHistory("Clover payment history cannot be deleted. Reconcile it instead.");
+  if(isUnreceivedManualTender(locked)) {
+    await assertNoUnsettledCardOperation(tx, payment.jobId);
+  } else {
+    await assertNoProtectedPaymentHistory(tx, payment.jobId);
+  }
+  // Retain all operation markers, processor receipts and the job itself.
+  // The correction is internal only: never send a customer notice or refund.
   await tx.delete(payments).where(eq(payments.id, paymentId));
   const remainingRevenue = await paidRevenueForJob(tx, payment.jobId);
+  await tx.insert(jobEvents).values({
+    jobId:payment.jobId, employeeId, kind:"note",
+    message:`Owner correction: payment #${locked.id} (${locked.method}, $${(locked.amountCents/100).toFixed(2)}) was removed as false/unreceived. Remaining recorded paid total: $${(remainingRevenue/100).toFixed(2)}. No refund or customer notification was sent.`
+  });
   await tx
     .update(campaignRecipients)
     .set({ revenueCents: remainingRevenue, updatedAt: new Date() })
@@ -226,7 +264,7 @@ export default async (req: Request, context: Context) => {
     const result = await db.transaction(async (tx) => {
       if (type === "lead") return clearLead(tx, id);
       if (type === "job") return clearJob(tx, id);
-      if (type === "payment") return clearPayment(tx, id);
+      if (type === "payment") return clearPayment(tx, id, session.employeeId);
       return clearCustomer(tx, id);
     });
 
