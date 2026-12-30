@@ -1,7 +1,7 @@
 import {serviceBookingError} from "../../lib/estimate-intent.ts";
 import { createHash } from "node:crypto";
 import {callReviewStatuses} from "../../lib/voice-call-activity.js";
-import { acquisitionLabelSql, chatgptReferralSql, reviewedCallSourceSql } from "../../lib/lead-acquisition.js";
+import { acquisitionLabelSql, chatgptReferralSql, reviewedCallSourceSql, vendorReferralSql, VENDOR_SOURCE_LABEL } from "../../lib/lead-acquisition.js";
 import { linkReviewedSignedCall } from "../../lib/signed-call-review.js";
 import { storeOfficeCall } from "../../lib/google-voice-call-store.js";
 import { GV_CALL_FORM, GV_CALL_PREFIX, GV_SOURCES, isOfficeCall, matchesOfficeCustomer, officePhone, readOfficeCall, readOfficeCallSource } from "../../lib/google-voice-call.js";
@@ -3624,6 +3624,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
       const to=(url.searchParams.get("to")||"").trim();
       if(/^\d{4}-\d{2}-\d{2}$/.test(from)) conditions.push(sql`${voiceCallActivity.receivedAt} >= (${from}::date::timestamp at time zone 'America/New_York')`);
       if(/^\d{4}-\d{2}-\d{2}$/.test(to)) conditions.push(sql`${voiceCallActivity.receivedAt} < ((${to}::date+1)::timestamp at time zone 'America/New_York')`);
+      if(url.searchParams.get("source")==="vendor") conditions.push(sql`(${reviewedCallSourceSql})=${VENDOR_SOURCE_LABEL}`);
       if(url.searchParams.get("source")==="chatgpt") conditions.push(sql`(${reviewedCallSourceSql})='ChatGPT' or (${voiceCallActivity.acquisitionSource} is null and ${voiceCallActivity.details}->>'reportedSource'='ChatGPT')`);
       const callView=(url.searchParams.get("view")||"").trim();
       const callPage=Math.max(1,Math.min(10000,Math.floor(Number(url.searchParams.get("page")))||1));
@@ -3700,6 +3701,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         lower(coalesce(nullif(${leads.raw}->'attribution'->>'utm_source',''), ${leads.raw}->>'utm_source')) = 'square')`;
       if (source === "square") base.push(squareReferral);
       else if (source === "chatgpt") base.push(chatgptReferralSql);
+      else if (source === "vendor") base.push(vendorReferralSql);
       else if (source === "phone") base.push(sql`(${leads.source} = 'phone' or ${leads.formName} = 'manual-call' or ${leads.formName} = 'verified-google-voice-call')`);
       else if (source === "meta_lead_ads") base.push(sql`(${leads.sourceRef} like 'meta:%' or ${leads.source} = 'meta_lead_ads')`);
       else if (source === "customer_sms") base.push(sql`(${leads.sourceRef} like 'sms:%' or ${leads.source} = 'customer_sms')`);
@@ -3892,7 +3894,7 @@ const handleManagerRequest = async (req: Request, context: Context) => {
         services: serviceRows.map((r) => r.value).filter(Boolean),
         promotions: promoRows.map((r) => r.value).filter(Boolean),
         sources: LEAD_SOURCES,
-        filterSources: [...LEAD_SOURCES, { value: "square", label: "Square turnover website" }],
+        filterSources: [...LEAD_SOURCES, { value: "square", label: "Square turnover website" }, { value: "vendor", label: VENDOR_SOURCE_LABEL }],
         statuses: LEAD_STATUSES,
         openFailures: openFailures?.count || 0
       });

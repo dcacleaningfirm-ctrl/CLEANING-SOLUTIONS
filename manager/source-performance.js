@@ -60,7 +60,7 @@
 
   function voiceTable(rows) {
     return '<div class="card"><p class="eyebrow">This week · Atlanta time</p><h2>Office-checked Google Voice inquiries</h2>' +
-      '<p class="hint">Manually verified service inquiries, not automatic sync or ad-platform call conversions. Source is only credited when supported by caller statement, a matching campaign record or referral evidence. Unknown stays unknown. Booked and paid outcomes are counted by the linked job ledger above; does not represent all calls or missed calls.</p>' +
+      '<p class="hint">Manually verified service inquiries, not automatic sync or ad-platform call conversions. Source is only credited when supported by caller statement, a matching campaign record, referral evidence or a verified vendor request/work order. Unknown stays unknown. Booked and paid outcomes are counted by the linked job ledger above; does not represent all calls or missed calls.</p>' +
       (Array.isArray(rows) && rows.length ? '<table><thead><tr><th>Acquisition source</th><th>Logged inquiries</th></tr></thead><tbody>' +
         rows.map(function(row){return '<tr><td>' + esc(row.source || "Unknown") + '</td><td>' + Number(row.calls || 0) + '</td></tr>';}).join("") + '</tbody></table>' :
         '<p class="empty">No office-checked inquiries reported yet; this does not prove no calls occurred.</p>') + '</div>';

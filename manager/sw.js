@@ -7,7 +7,7 @@
  *
  * Bump VERSION to push a new shell to every installed phone.
  */
-var VERSION = "dca-manager-v48-office-task-links";
+var VERSION = "dca-manager-v49-vendor-source";
 var SHELL = [
   "/manager/",
   "/manager/manager.css",

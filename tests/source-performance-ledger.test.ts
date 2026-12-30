@@ -153,6 +153,14 @@ insert into payments values
     assert.equal(cg.sources.find((x:any)=>x.key==="ChatGPT").bookings,2);
     assert.equal(cg.sources.find((x:any)=>x.key==="ChatGPT").revenueCents,5000);
     assert.equal((await pg.query("select count(*)::int n from leads where job_id=8")).rows[0].n,0);
+    await pg.exec(`insert into leads values
+      (22,null,'phone','gv-office:'||repeat('e',64),'{"googleVoiceCall":{"provider":"google_voice_manual","source":"vendor","evidenceKind":"vendor_record","evidenceRef":"Example PM email 12/30"}}',null,null,now(),'Vendor inquiry',null,null),
+      (23,null,'phone','gv-office:'||repeat('f',64),'{"googleVoiceCall":{"provider":"google_voice_manual","source":"vendor","evidenceKind":"caller_stated","evidenceRef":"Unsupported vendor claim"}}',null,null,now(),'Unverified vendor claim',null,null),
+      (24,null,'phone','gv-office:'||repeat('g',64),'{"googleVoiceCall":{"provider":"google_voice_manual","source":"vendor","evidenceKind":"vendor_record","evidenceRef":""}}',null,null,now(),'No record',null,null);`);
+    const vendorData=await (await handler(new Request("https://example.test/api/source-performance"),{} as any)).json();
+    const vendor=vendorData.sources.find((x:any)=>x.key==="Vendor / property management");
+    assert.equal(vendor.leads,1);assert.equal(vendor.bookings,0);assert.equal(vendor.revenueCents,0);
+    assert.equal(vendorData.googleVoiceCalls.find((x:any)=>x.source==="Vendor / property management").calls,1);
     await pg.exec("drop table source_funnel_events");
     const legacy=await handler(new Request("https://example.test/api/source-performance"),{} as any);
     assert.equal(legacy.status,200);

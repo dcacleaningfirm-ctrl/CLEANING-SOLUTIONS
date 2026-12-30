@@ -5,7 +5,7 @@ import { can, type SessionPayload } from "./manager-session.ts";
 
 export const MESSAGE_SOURCES = ["voice_inbound", "forwarded_inbound", "voice_outbound"] as const;
 export type MessageSource = typeof MESSAGE_SOURCES[number];
-export const REFERRAL_SOURCES = ["unknown", "city_wide", "google_business", "bbb_google_ads", "google_ads", "meta", "erick", "website", "customer_referral", "other"] as const;
+export const REFERRAL_SOURCES = ["unknown", "city_wide", "vendor", "google_business", "bbb_google_ads", "google_ads", "meta", "erick", "website", "customer_referral", "other"] as const;
 export const REFERRAL_EVIDENCE = ["contact_stated", "vendor_record", "campaign_record"] as const;
 export type ReferralSource = typeof REFERRAL_SOURCES[number];
 export type ReferralEvidence = typeof REFERRAL_EVIDENCE[number];
@@ -65,6 +65,7 @@ export function readBusinessMessage(value: unknown, now = new Date()): MessageIn
     if (row.referralConfirmed !== true || !REFERRAL_EVIDENCE.includes(row.referralEvidence as ReferralEvidence)) {
       throw new Error("Confirm the referral evidence or select Unknown.");
     }
+    if (referralSource === "vendor" && (row.referralEvidence !== "vendor_record" || !contactLabel)) throw Error("Vendor source requires a checked vendor work request and verified company/contact label.");
     referralEvidence = row.referralEvidence as ReferralEvidence;
   } else if (row.referralEvidence || row.referralConfirmed === true) {
     throw new Error("Unknown referral has no confirmed evidence.");

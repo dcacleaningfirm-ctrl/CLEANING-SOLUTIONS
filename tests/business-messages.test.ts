@@ -166,7 +166,7 @@ test("Messages view renders manually recorded source labels and clears private d
   await flush();
   assert.match(root.allText(),/Inbound · copied from forwarded notification.*Synthetic inbound/);
   assert.match(root.allText(),/Outbound · checked in Google Voice.*Synthetic outbound/);
-  assert.match(root.allText(),/Referral: City Wide · Manually confirmed: Checked vendor\/referral record/);
+  assert.match(root.allText(),/Referral: City Wide · Manually confirmed: Checked vendor request \/ work-order or referral record/);
   assert.match(root.allText(),/Referral: Unknown \/ not confirmed/);
   assert.match(root.allText(),/messages shown \(not bookings or paid jobs\)/);
   const filter = root.allNodes().filter(n=>n.tagName==="form")[1];
@@ -216,4 +216,11 @@ test("Messages view renders manually recorded source labels and clears private d
   resolveResponse!({status:200,ok:true,json:async()=>({messages:[{...sample,body:"Private stale response"}]})});
   await flush();
   assert.equal(root.children.length,0);
+});
+
+test("generic vendor message category requires a checked vendor record and company/contact",()=>{
+  const vendor={...sample,referralSource:"vendor",referralEvidence:"vendor_record",referralConfirmed:true};
+  assert.equal(readBusinessMessage(vendor,at).referralSource,"vendor");
+  assert.throws(()=>readBusinessMessage({...vendor,contactLabel:""},at));
+  assert.throws(()=>readBusinessMessage({...vendor,referralEvidence:"campaign_record"},at));
 });

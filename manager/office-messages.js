@@ -7,8 +7,8 @@
   var phone = "";
   var request = null;
   var transportFilter = "", referralFilter = "";
-  var referralOptions = [["unknown","Unknown / not confirmed"], ["city_wide","City Wide"], ["google_business","Google Business Profile"], ["bbb_google_ads","BBB-managed Google Ads"], ["google_ads","Other Google Ads"], ["meta","Meta (Facebook / Instagram)"], ["erick","Erick"], ["website","Website"], ["customer_referral","Customer referral"], ["other","Other confirmed referral"]];
-  var evidenceOptions = [["contact_stated","Contact explicitly stated source"], ["vendor_record","Checked vendor/referral record"], ["campaign_record","Checked campaign or website referral record"]];
+  var referralOptions = [["unknown","Unknown / not confirmed"], ["city_wide","City Wide"], ["vendor","Vendor / property management"], ["google_business","Google Business Profile"], ["bbb_google_ads","BBB-managed Google Ads"], ["google_ads","Other Google Ads"], ["meta","Meta (Facebook / Instagram)"], ["erick","Erick"], ["website","Website"], ["customer_referral","Customer referral"], ["other","Other confirmed referral"]];
+  var evidenceOptions = [["contact_stated","Contact explicitly stated source"], ["vendor_record","Checked vendor request / work-order or referral record"], ["campaign_record","Checked campaign or website referral record"]];
   var transportOptions = [["voice_inbound","Inbound — checked in Google Voice"], ["forwarded_inbound","Inbound — copied from forwarded message notification"], ["voice_outbound","Outbound — checked in Google Voice"]];
   function labelFor(options, value) {
     var found = options.find(function (pair) { return pair[0] === value; });

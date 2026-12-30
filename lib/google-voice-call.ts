@@ -18,6 +18,7 @@ export const GV_SOURCES = [
   ["chatgpt","ChatGPT"],
   ["website","Website"],["square","Square turnover site"],
   ["customer_referral","Customer referral"],
+  ["vendor","Vendor / property management"],
   ["other","Other — described in evidence"]
 ] as const;
 const known = new Set<string>(GV_SOURCES.map(s => s[0]));
@@ -67,8 +68,11 @@ export function readOfficeCallSource(body: Record<string, unknown>) {
   if (!known.has(source)) throw new Error("Choose a listed acquisition source.");
   const evidenceKind = clean(body.googleVoiceEvidenceKind,40);
   const evidenceRef = clean(body.googleVoiceEvidenceRef,240);
-  if (source !== "phone" && (!kinds.has(evidenceKind) || !evidenceRef))
-    throw new Error("Known sources need caller-stated, campaign or referral evidence; otherwise choose Unknown.");
+  if (source === "vendor" && (evidenceKind !== "vendor_record" || evidenceRef.length < 5))
+    throw new Error("Vendor source requires a verified vendor request or work-order record. Enter the company and record/date reference.");
+  if (source !== "phone" && source !== "vendor" && (!kinds.has(evidenceKind) || !evidenceRef))
+    throw new Error("Known sources need matching caller-stated, campaign or referral evidence; otherwise choose Unknown.");
+  if (source === "phone" && evidenceKind === "vendor_record") throw new Error("Choose Vendor / property management for verified vendor evidence, or Unknown without evidence.");
   return {source,evidenceKind:source==="phone" ? "unknown" : evidenceKind,
     evidenceRef:source==="phone" ? null : evidenceRef};
 }

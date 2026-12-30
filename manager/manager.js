@@ -1338,8 +1338,8 @@
       document.getElementById("lf-attention").value = state.leadFilters.attention;
       document.getElementById("lf-sort").value = state.leadFilters.sort || "newest";
       list.innerHTML =
-        (state.leadFilters.source === "phone" ? '<div id="voice-call-activity"><div class="loading">Loading signed call activity…</div></div><h2 class="section-title">Phone inquiry records</h2>' : "") + leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
-      if (state.leadFilters.source === "phone") loadCallActivity(request);
+        ((state.leadFilters.source === "phone" || state.leadFilters.source === "vendor") ? '<div id="voice-call-activity"><div class="loading">Loading signed call activity…</div></div><h2 class="section-title">Phone inquiry records</h2>' : "") + leadStatusChips(d) + '<div id="lead-failures"></div>' + leadsTable(d.leads) + leadPagination(d);
+      if (state.leadFilters.source === "phone" || state.leadFilters.source === "vendor") loadCallActivity(request);
       if (d.openFailures && state.leadFilters.view === "active") renderIntakeFailures();
     }).catch(function (error) {
       if (request !== latestLeadListRequest || !list.isConnected) return;
@@ -1354,7 +1354,7 @@
     if(!box)return;
     var callRequest=++latestCallActivityRequest;
     var f=state.leadFilters;
-    var query=["q","from","to","source"].filter(function(k){return f[k] && (k!=="source" || f.source==="chatgpt");}).map(function(k){return k+"="+encodeURIComponent(f[k]);}).join("&");
+    var query=["q","from","to","source"].filter(function(k){return f[k] && (k!=="source" || f.source==="chatgpt" || f.source==="vendor");}).map(function(k){return k+"="+encodeURIComponent(f[k]);}).join("&");
     query+=(query?"&":"")+"view="+encodeURIComponent(f.view||"active")+"&page="+(state.callPage||1);
     api("call-activity"+(query?"?"+query:"")).then(function(data){
       if(request!==latestLeadListRequest||callRequest!==latestCallActivityRequest||!box.isConnected)return;
@@ -1407,8 +1407,8 @@
           '<label class="field"><span>Existing customer name (independently verified)</span><input id="signed-call-name" maxlength="120" required /></label>'+
           '<label class="field"><span>Existing job ID (required unless this call already has an existing linked request)</span><input id="signed-call-job" type="number" min="1" step="1" value="'+esc(row.jobId||"")+'" /></label>'+
           '<label class="field"><span>Acquisition source</span><select id="signed-call-source">'+googleVoiceSources().map(function(p){return '<option value="'+esc(p[0])+'"'+(p[0]===inferred?' selected':'')+'>'+esc(p[1])+'</option>';}).join("")+'</select></label>'+
-          '<label class="field"><span>Source evidence</span><select id="signed-call-kind">'+[["","Unknown"],["caller_stated","Caller stated"],["campaign_record","Matching campaign record"],["referral_record","Documented referral"]].map(function(p){return '<option value="'+p[0]+'"'+(p[0]===row.acquisitionEvidenceKind?' selected':'')+'>'+esc(p[1])+'</option>';}).join("")+'</select></label>'+
-          '<label class="field"><span>Short evidence reference (no sensitive details)</span><input id="signed-call-ref" maxlength="240" value="'+esc(row.acquisitionEvidenceRef||"")+'" /></label>'+
+          '<label class="field"><span>Source evidence</span><select id="signed-call-kind">'+[["","Unknown"],["caller_stated","Caller stated"],["campaign_record","Matching campaign record"],["referral_record","Documented referral"],["vendor_record","Verified vendor request / work-order record"]].map(function(p){return '<option value="'+p[0]+'"'+(p[0]===row.acquisitionEvidenceKind?' selected':'')+'>'+esc(p[1])+'</option>';}).join("")+'</select></label>'+
+          '<label class="field"><span>Short evidence reference (vendor: company + work order or message date)</span><input id="signed-call-ref" maxlength="240" value="'+esc(row.acquisitionEvidenceRef||"")+'" /></label>'+
           '<label class="field"><span><input id="signed-call-inquiry" type="checkbox" /> This is a genuine acquisition inquiry, not a test, spam or a repeat follow-up.</span></label>'+
           '<label class="field"><span><input id="signed-call-identity" type="checkbox" /> I independently confirmed the customer identity, original caller number and existing job/request.</span></label>',function(){
             return api("call-activity/"+encodeURIComponent(row.callSid)+"/link",{method:"POST",body:{customerName:val("signed-call-name"),jobId:val("signed-call-job"),acquisitionSource:val("signed-call-source"),acquisitionEvidenceKind:val("signed-call-kind"),acquisitionEvidenceRef:val("signed-call-ref"),inquiryChecked:document.getElementById("signed-call-inquiry").checked,identityChecked:document.getElementById("signed-call-identity").checked}}).then(function(){loadLeadList();return "Call linked; acquisition evidence saved. No customer or booking created.";});
@@ -1628,7 +1628,7 @@
     return [["phone","Unknown — phone call"],["google_business","Google Business Profile"],["bbb","BBB / BBB-managed ads"],
       ["google_ads","Google Ads (other)"],["meta","Facebook / Instagram"],["citylocal","CityLocal"],
       ["ceohero","CEOHero / LeadLove"],["goodzer","Goodzer"],["nextdoor","Nextdoor"],["erik_marketing","Erik Marketing"],
-      ["chatgpt","ChatGPT"],["website","Website"],["square","Square turnover site"],["customer_referral","Customer referral"],["other","Other — describe evidence"]];
+      ["chatgpt","ChatGPT"],["website","Website"],["square","Square turnover site"],["customer_referral","Customer referral"],["vendor","Vendor / property management"],["other","Other — describe evidence"]];
   }
   function editVoiceSource(l) {
     var e = l.raw.googleVoiceCall;
@@ -1637,7 +1637,7 @@
       '<label class="field"><span>Acquisition source</span><select id="gv-edit-source">' + googleVoiceSources().map(function(p){
         return '<option value="' + p[0] + '"' + (p[0] === e.source ? " selected" : "") + '>' + esc(p[1]) + '</option>';
       }).join("") + '</select></label>' +
-      '<label class="field"><span>Evidence type</span><select id="gv-edit-kind">' + [["","Unknown"],["caller_stated","Caller stated"],["campaign_record","Matching campaign record"],["referral_record","Documented referral"]].map(function(p){
+      '<label class="field"><span>Evidence type</span><select id="gv-edit-kind">' + [["","Unknown"],["caller_stated","Caller stated"],["campaign_record","Matching campaign record"],["referral_record","Documented referral"],["vendor_record","Verified vendor request / work-order record"]].map(function(p){
         return '<option value="' + p[0] + '"' + (p[0] === e.evidenceKind ? " selected" : "") + '>' + esc(p[1]) + '</option>';
       }).join("") + '</select></label>' +
       '<label class="field"><span>Evidence reference</span><input id="gv-edit-ref" maxlength="240" value="' + esc(e.evidenceRef || "") + '" /></label>',
@@ -1655,8 +1655,8 @@
       '<p class="hint">Use the time shown in your local Voice history (' + esc(Intl.DateTimeFormat().resolvedOptions().timeZone || "device time zone") + '). A same-number call within one minute requires review.</p>' +
       '<label class="field"><span>Acquisition source</span><select id="nl-voice-source">' +
       gvSources.map(function(p){return '<option value="' + p[0] + '">' + esc(p[1]) + '</option>';}).join("") + '</select></label>' +
-      '<label class="field"><span>Source evidence (leave unknown when unverified)</span><select id="nl-voice-evidence"><option value="">Unknown</option><option value="caller_stated">Caller stated where they found us</option><option value="campaign_record">Matching campaign call record</option><option value="referral_record">Documented referral</option></select></label>' +
-      '<label class="field"><span>Short evidence reference (not sensitive details)</span><input id="nl-voice-ref" maxlength="240" placeholder="e.g. Caller said BBB; confirmed during call" /></label>' +
+      '<label class="field"><span>Source evidence (leave unknown when unverified)</span><select id="nl-voice-evidence"><option value="">Unknown</option><option value="caller_stated">Caller stated where they found us</option><option value="campaign_record">Matching campaign call record</option><option value="referral_record">Documented referral</option><option value="vendor_record">Verified vendor request / work-order record</option></select></label>' +
+      '<label class="field"><span>Short evidence reference (not sensitive details)</span><input id="nl-voice-ref" maxlength="240" placeholder="e.g. Vendor name + verified work-order or message date" /></label>' +
       '<label class="field"><span>Existing customer ID (optional; confirmed name and number required)</span><input id="nl-voice-customer" type="number" min="1" step="1" /></label>' +
       '<label class="field"><span>Existing unlinked phone job ID (optional)</span><input id="nl-voice-job" type="number" min="1" step="1" /></label>' +
       '<label class="field"><span><input id="nl-voice-identity" type="checkbox" /> I independently confirmed the customer and job if entered.</span></label>' +
