@@ -628,7 +628,7 @@
   }
 
   // ---------- views ----------
-  function switchView(name) {
+  function switchView(name, linkedTaskId) {
     // A tab this account cannot open is never drawn, so asking for one — by a
     // stale ?view= link, a home-screen shortcut, or a tab left over from the
     // last account to use this phone — lands on the first one it can.
@@ -647,7 +647,7 @@
     }
     if (name !== "office-tasks" && window.DCAOfficeTasks) window.DCAOfficeTasks.clear();
     if (name === "office-tasks" && window.DCAOfficeTasks) {
-      window.DCAOfficeTasks.render(hasPerm("office_tasks") && Boolean(state.me && !state.me.mustChangePin), showLogin);
+      window.DCAOfficeTasks.render(hasPerm("office_tasks") && Boolean(state.me && !state.me.mustChangePin), showLogin, state.navigation, linkedTaskId);
     }
     if (name === "dashboard") renderDashboard();
     if (name === "book") renderBook();
@@ -1787,7 +1787,7 @@
     ]).then(function (results) {
       state.crew = results[1].crew;
       renderLeadDrawer(results[0]);
-    });
+    }).catch(function () { if(!drawer.hidden)panel.innerHTML='<p class="empty">Unable to open this lead. Check your access or return to the intake queue.</p>'; });
   }
 
   function renderLeadDrawer(data) {
@@ -7342,7 +7342,7 @@
     ]).then(function (results) {
       state.crew = results[1].crew;
       renderDrawer(results[0]);
-    });
+    }).catch(function () { if(!drawer.hidden)panel.innerHTML='<p class="empty">Unable to open this job. Check your access or return to the job list.</p>'; });
   }
 
   // The stop as the map module wants it: the job's own verified spot when it has
@@ -8359,7 +8359,15 @@
           return;
         }
         if (!new URLSearchParams(location.search).has("view") && callsPinned) openPinnedCalls();
-        else switchView(initialView());
+        else {
+          var linkedView=initialView(), params=new URLSearchParams(location.search);
+          function linkedId(key){var raw=params.get(key);return raw&&/^[1-9]\d*$/.test(raw)&&Number.isSafeInteger(Number(raw))?Number(raw):null;}
+          var taskId=linkedView==="office-tasks"?linkedId("task"):null;
+          switchView(linkedView,taskId);
+          // Entity drawers retain their original authenticated server access checks.
+          if(linkedView==="jobs"&&params.get("view")==="jobs"&&linkedId("job")&&state.navigation.indexOf("jobs")>=0)openJob(linkedId("job"));
+          if(linkedView==="leads"&&params.get("view")==="leads"&&linkedId("lead")&&state.navigation.indexOf("leads")>=0)openLead(linkedId("lead"));
+        }
         // If the customers tab was already on screen from an earlier session,
         // its search card is still in the page and would keep whatever button
         // the last account was entitled to. Settle it against this one.

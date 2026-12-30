@@ -1459,3 +1459,6 @@ tbody tr.clickable:hover { background: var(--surface-2); }
 /* More tabs fit on both phones and small desktops without widening the page. */
 .tabs { min-width: 0; max-width: 100%; overflow-x: auto; }
 .tab { flex-shrink: 0; white-space: nowrap; }
+
+.office-task-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; align-items:center; }
+.office-task-actions a { text-decoration:none; white-space:normal; overflow-wrap:anywhere; }

@@ -30,6 +30,11 @@ test("Office Tasks actual migration, import, SQL access isolation, notes, optimi
   for(const id of [102,103,104,105])assert.equal((await h.req(id,"POST",{action:"preview",rows:[sample]})).status,403);
   const secret=owner.tasks.find((r:any)=>r.ownerOnly);assert.equal((await h.req(102,"PATCH",{id:secret.id,version:secret.version,status:"completed",outcome:"bypass"})).status,404);
   assert.equal((await h.req(102,"GET",undefined,"?assignee=103")).status,403);
+  assert.equal((await h.req(102,"GET",undefined,"?task="+secret.id)).status,404);
+  assert.equal((await (await h.req(102,"GET",undefined,"?task="+staff.tasks[0].id)).json()).tasks[0].id,staff.tasks[0].id);
+  assert.equal((await h.req(101,"GET",undefined,"?task=17.2")).status,400);
+  for(const link of ["javascript:alert(1)","https://example.org/invoice?token=abc","https://user:password@example.org/"]){assert.equal((await h.req(101,"POST",{action:"create",...Object.fromEntries(Object.entries(sample).filter(([k])=>k!=="sourceKey")),details:"Work link: "+link})).status,400);}
+
   const row=staff.tasks[0];assert.equal((await h.req(102,"PATCH",{id:row.id,version:row.version,status:"completed",outcome:""})).status,400);
   assert.equal((await h.req(102,"PATCH",{id:row.id,version:row.version,status:"completed",outcome:"done",assigneeId:103})).status,400);
   assert.equal((await h.req(102,"PATCH",{id:row.id,version:row.version,status:"completed",outcome:"Verified outcome, next step none."},"","https://evil.test")).status,403);
@@ -57,6 +62,11 @@ test("handler denies forged owner scope, cross-origin writes and unassigned task
   const deps:any={session:async()=>({employeeId:actor.id,name:"stale owner",role:"owner",exp:9999999999}),account:async()=>actor,primaryOwnerId:async()=>primary,list:async()=>rows,get:async(_scope:any,id:number)=>rows.find(r=>r.id===id),eligibleStaff:async()=>people,summary:async()=>({open:1,overdue:1,dueToday:0}),existingKeys:async()=>[],insert:async()=>++writes,update:async()=>{writes++;return true;},now:()=>requestedTime};
   const req=(method="GET",value?:unknown,origin="https://example.test")=>handleOfficeTasks(new Request("https://example.test/api/office-tasks",{method,headers:{origin,"content-type":"application/json"},...(value!==undefined?{body:JSON.stringify(value)}:{})}),deps);
   assert.deepEqual((await (await req()).json()).tasks.map((x:any)=>x.id),[10]);
+  const scoped=async(query:string)=>handleOfficeTasks(new Request("https://example.test/api/office-tasks"+query),deps);
+  assert.equal((await scoped("?task=9")).status,404);
+  assert.deepEqual((await (await scoped("?task=10")).json()).tasks.map((x:any)=>x.id),[10]);
+  assert.equal((await scoped("?task=10.1")).status,400);
+
   assert.equal((await req("POST",{action:"preview",rows:[sample]})).status,403);
   assert.equal((await req("PATCH",{id:9,version:1,status:"completed",outcome:"forged"})).status,404);
   assert.equal((await req("PATCH",{id:10,version:1,status:"completed",outcome:"forged",assigneeId:103})).status,400);

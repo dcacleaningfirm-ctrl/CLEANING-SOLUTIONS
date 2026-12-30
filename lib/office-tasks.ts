@@ -39,6 +39,17 @@ function str(value: unknown, limit: number, required = false): string {
   if (SECRET_TEXT.test(val)) throw Error("Do not include credentials or sensitive financial identifiers in tasks.");
   return val;
 }
+function safeTaskDetails(value:unknown):string {
+  const details=str(value,2500);const lines=details.split(/\r?\n/).filter(l=>/^Work link:/i.test(l));
+  if(lines.length>5)throw Error("A task can contain up to five work links.");
+  for(const line of lines){
+    const raw=line.replace(/^Work link:\s*/i,"").trim();
+    try{if(!raw||raw.length>1000||/\s|[\x00-\x1f\x7f]/.test(raw))throw Error();const u=new URL(raw);
+      if(u.protocol!=="https:"||u.username||u.password||!u.hostname||u.port&&u.port!=="443"||/(?:reset|recover|verify|activate|invite|magic[-_]?link|checkout|payment[-_]?link|authorize|oauth|authenticator|sign[-_]?in|login[-_]?actions)(?:[\W_]|$)/i.test(decodeURIComponent(u.pathname))||Array.from(u.searchParams.keys()).some(k=>/token|secret|signature|auth|password|credential|session|code|key|pin|otp/i.test(k))||u.hash&&/token|secret|signature|password|session|otp|reset|code=/i.test(decodeURIComponent(u.hash)))throw Error();
+    }catch{throw Error("Use ordinary HTTPS work links without login or payment credentials.");}
+  }
+  return details;
+}
 function safeStatus(value: unknown): TaskStatus {
   if (!TASK_STATUSES.includes(value as TaskStatus)) throw Error("Choose a valid task status.");
   return value as TaskStatus;
@@ -84,7 +95,7 @@ function validatedFields(row:Record<string,unknown>, eligibleIds:Set<number>, pr
   if (!eligibleIds.has(assigneeId)) throw Error("Choose an active office account.");
   if (typeof row.ownerOnly !== "boolean") throw Error("Choose a visibility setting.");
   if (row.ownerOnly && assigneeId !== primaryId) throw Error("Owner-only tasks must be assigned to the primary owner.");
-  return { title:str(row.title,180,true),details:str(row.details??"",2500),assigneeId,ownerOnly:row.ownerOnly,status:safeStatus(row.status),priority:safePriority(row.priority),dueDate:safeDate(row.dueDate) };
+  return { title:str(row.title,180,true),details:safeTaskDetails(row.details??""),assigneeId,ownerOnly:row.ownerOnly,status:safeStatus(row.status),priority:safePriority(row.priority),dueDate:safeDate(row.dueDate) };
 }
 function normalizedImport(rows:unknown, staff:Set<number>, primaryId:number, actor:Account, now:Date):TaskInput[] {
   if(!Array.isArray(rows)||rows.length<1||rows.length>MAX_ROWS)throw Error("Import 1–150 tasks at once.");
@@ -116,6 +127,14 @@ export async function handleOfficeTasks(req:Request,deps:OfficeTaskDependencies)
     if(req.method==="GET") {
       const today=dateInAtlanta(now);
       if(url.searchParams.get("summary")==="1") return json(await deps.summary(scope,today));
+      const taskRaw=url.searchParams.get("task");
+      if(taskRaw!==null){
+        if(!/^[1-9]\d*$/.test(taskRaw)||!Number.isSafeInteger(Number(taskRaw)))return json({error:"Invalid task link."},400);
+        const row=await deps.get(scope,Number(taskRaw));
+        if(!row||!taskVisible(row,scope))return json({error:"Task not found or not assigned to this account."},404);
+        const staff=scope.primary?(await deps.eligibleStaff()).filter(a=>can(a.role,"office_tasks")).map(a=>({id:a.id,name:a.name,eligible:eligible(a)})):[];
+        return json({tasks:[row],staff,primary:scope.primary,employeeId:actor.id,page:1,hasMore:false,today,summary:await deps.summary(scope,today)});
+      }
       const page=Number(url.searchParams.get("page")||1);
       if(!Number.isSafeInteger(page)||page<1||page>1000)return json({error:"Invalid page."},400);
       const status=url.searchParams.get("status")||"open";
