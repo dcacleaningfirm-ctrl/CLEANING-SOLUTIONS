@@ -36,6 +36,7 @@ import {
   gatherPayment,
   likelyCommercialRequest,
   likelyHumanRequest,
+  vendorOfficeRequest,
   say,
   transfer,
   twiml
@@ -139,6 +140,14 @@ async function runVoiceTurn(params:URLSearchParams,deps:VoiceTurnDependencies):P
   const utterance = normalizeVoiceSpeech(String(params.get("SpeechResult") || params.get("Digits") || "").trim());
   const rawConfidence=params.get("Confidence");
   const lowConfidence=rawConfidence!==null&&rawConfidence.trim()!==""&&Number.isFinite(Number(rawConfidence))&&Number(rawConfidence)<0.35;
+  // A vendor/office request takes priority over service extraction, address
+  // collection, commercial quote routing, and calendar/deposit logic.
+  // Zero is a shortcut on the initial service menu only, never an address digit.
+  const officeMenuDigit = params.get("Digits") === "0" && !state.service && !state.pendingJobId && !state.estimateOnly && !state.contactReviewPending;
+  if (officeMenuDigit || (!lowConfidence && vendorOfficeRequest(utterance))) {
+    return finishCall(twiml(transfer(SHACOLE_NUMBER,
+      "Certainly. I will connect you directly with the DCA office.")));
+  }
   if(!lowConfidence&&!state.pendingJobId && /\b(?:same[ -]day|today|already booked|existing appointment|already have an appointment)\b/i.test(utterance)){
     if(/\b(?:already booked|existing appointment|already have an appointment)\b/i.test(utterance))state.existingAppointmentRequested=true;
     if(/\b(?:same[ -]day|today)\b/i.test(utterance)){state.requestedDate=atlantaToday();state.sameDayRequested=true;}

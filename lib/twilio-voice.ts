@@ -25,7 +25,7 @@ export function say(message: string): string {
 export function gather(question: string, action = "/api/voice/turn"): string {
   // Include service vocabulary on every conversational Gather, since callers
   // can interrupt name, scheduling and clarification prompts with a service.
-  const hints=(/which service do you need|anything else|add or remove|air ducts with|tell me what you need|your only service|what other cleaning service/i.test(question)?' numDigits="1"':"")+' hints="dryer vent cleaning,drier vent cleaning,dryer vent,dryer lint,standalone,add-on,air duct cleaning,air ducts with sanitizer,carpet cleaning,five rooms,upholstery cleaning,area rug cleaning,mattress cleaning,tile and grout,hardwood floor,HVAC tune-up,HVAC maintenance,HVAC repair,move out cleaning,odor treatment,water extraction,yes,no,done"';
+  const hints=(/which service do you need|anything else|add or remove|air ducts with|tell me what you need|your only service|what other cleaning service/i.test(question)?' numDigits="1"':"")+' hints="dryer vent cleaning,drier vent cleaning,dryer vent,dryer lint,standalone,add-on,air duct cleaning,air ducts with sanitizer,carpet cleaning,five rooms,upholstery cleaning,area rug cleaning,mattress cleaning,tile and grout,hardwood floor,HVAC tune-up,HVAC maintenance,HVAC repair,move out cleaning,odor treatment,water extraction,vendor,work order,supplier,property management,speak to the office,live support,yes,no,done"';
   return `<Gather input="speech dtmf" language="${DCA_ASR_LANGUAGE}" action="${escapeXml(action)}" method="POST" timeout="7" speechTimeout="3" actionOnEmptyResult="true"${hints}>${say(
     question
   )}</Gather>`;
@@ -72,6 +72,21 @@ export function validTwilioSignature(
   const a = Buffer.from(signature);
   const b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// A vendor or dispatch caller can bypass booking even if their request also
+// includes a service name. Do not treat a building or commercial quote alone
+// as vendor dispatch, and do not infer verified vendor identity.
+export function vendorOfficeRequest(utterance: string): boolean {
+  const text = utterance.trim();
+  return /^(?:the )?(?:vendors?|suppliers?|work[ -]?orders?|purchase[ -]?orders?|dispatch)[.! ]*$/i.test(text)
+    || /^(?:vendors?|suppliers?|dispatch)\b.{0,50}\b(?:calling|with|from|about|office)\b/i.test(text)
+    || /\b(?:i am|i'm|i m|we are|we're|this is|calling as)\s+(?:a |an |the )?(?:vendor|supplier|dispatch)\b/i.test(text)
+    || /\b(?:calling|call|about|regarding|have|received|send|submit|confirm|new|existing)\b.{0,45}\b(?:work[ -]?order|purchase[ -]?order|vendor|supplier)\b/i.test(text)
+    || /^(?:work[ -]?order|purchase[ -]?order)\s+(?:number|#|[0-9])/i.test(text)
+    || /^(?:the )?office[.! ]*$/i.test(text)
+    || /\b(?:speak|talk|connect|transfer|put me through)\b.{0,65}\b(?:office|shacole|live (?:person|support))\b/i.test(text)
+    || /^(?:live support|office staff|office representative)[.! ]*$/i.test(text);
 }
 
 export function likelyHumanRequest(utterance: string): boolean {

@@ -552,7 +552,7 @@ export function quoteForVoiceState(state: VoiceCallState): VoiceQuote | null {
 
 export function nextVoiceQuestion(state: VoiceCallState): string | null {
   if (state.quoteOnly || quoteOnlyService(state.service)) return null;
-  if (!state.service) return "Which service do you need? Just tell me what you need in your own words. We help with carpet cleaning, air duct cleaning, dryer vent cleaning, upholstery, rugs, mattresses, floor care, move-out cleaning, HVAC and other specialty requests.";
+  if (!state.service) return "For vendors, suppliers, or work orders, say vendor or speak to the office. For customer service, which service do you need? Just tell me what you need in your own words. We help with carpet cleaning, air duct cleaning, dryer vent cleaning, upholstery, rugs, mattresses, floor care, move-out cleaning, HVAC and other specialty requests.";
   if(state.service==="dryer" && !state.dryerPlacement)return DRYER_PLACEMENT_PROMPT;
   if(state.service==="dryer" && state.dryerPlacement==="addon")return "What other cleaning service would you like to add to the same appointment?";
   if (!state.customerName) return "May I have your first and last name?";

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {handleVoiceTurn,type VoiceTurnDependencies} from "../lib/voice-turn-core.ts";
-import {newVoiceCall,fallbackVoiceTurn,stateIsBookable,quoteForVoiceState,appointmentTimeLabel,type VoiceCallState} from "../lib/voice-agent.ts";
+import {newVoiceCall,fallbackVoiceTurn,stateIsBookable,quoteForVoiceState,appointmentTimeLabel,nextVoiceQuestion,SHACOLE_NUMBER,type VoiceCallState} from "../lib/voice-agent.ts";
 import {cartItems} from "../lib/voice-cart.ts";
 const sid="CA"+"1".repeat(32),caller="+14045550101";
 function simulation(){
@@ -18,6 +18,7 @@ function simulation(){
   voiceDepositPaid:async()=>false
  };
  return {get state(){return state},get finalState(){return finalState},get bookingCount(){return bookingCount},get calendarCount(){return calendarCount},get modelCount(){return modelCount},
+  async press(digits:string){const response=await handleVoiceTurn(new URLSearchParams({CallSid:sid,From:caller,Digits:digits}),deps);return response.text();},
   async say(words:string,confidence="0.95"){const response=await handleVoiceTurn(new URLSearchParams({CallSid:sid,From:caller,SpeechResult:words,Confidence:confidence}),deps);return response.text();}};
 }
 test("exact five-turn carrier replay captures compound order, answers scope and total, then advances naturally",async()=>{
@@ -322,4 +323,40 @@ test("proactive gate's estimate-only response retains collected service and neve
 test("commercial quote bypasses residential gate and goes to the commercial office, not a cleaning booking",async()=>{
  const sim=simulation();const reply=await sim.say("I need a commercial property quote for an office building");
  assert.match(reply,/<Dial/);assert.match(reply,/James Alston/);assert.equal(sim.bookingCount,0);assert.equal(sim.calendarCount,0);
+});
+
+test("initial menu advertises voice-first vendor office routing",()=>{
+ const prompt=nextVoiceQuestion(newVoiceCall(sid,caller))!;
+ assert.match(prompt,/vendors, suppliers, or work orders/);
+ assert.match(prompt,/say vendor or speak to the office/);
+});
+test("vendors and dispatch callers bypass service intake and reach office",async()=>{
+ for(const words of ["vendor","I'm a vendor with a commercial work order for HVAC","supplier","dispatch calling about an air duct work order","speak to the office","office","please transfer me to the office"]){
+  const sim=simulation();
+  const reply=await sim.say(words);
+  assert.ok(reply.includes("<Number>"+SHACOLE_NUMBER+"</Number>"),words);
+  assert.match(reply,/action="\/api\/voice\/missed-call"/);
+  assert.equal(sim.bookingCount,0);assert.equal(sim.calendarCount,0);assert.equal(sim.modelCount,0);
+  assert.equal(sim.state,null);
+ }
+ const sim=simulation();const reply=await sim.press("0");
+ assert.ok(reply.includes("<Number>"+SHACOLE_NUMBER+"</Number>"));
+ assert.equal(sim.bookingCount,0);assert.equal(sim.calendarCount,0);
+});
+test("vendor office request interrupts customer cart without scheduling or payment",async()=>{
+ const sim=simulation();await sim.say("5 room carpet cleaning plus dryer vent cleaning");
+ const reply=await sim.say("I have a work order and want to speak to the office");
+ assert.ok(reply.includes("<Number>"+SHACOLE_NUMBER+"</Number>"));
+ assert.equal(sim.bookingCount,0);assert.equal(sim.calendarCount,0);
+});
+test("ordinary residential service and commercial quote retain their separate paths",async()=>{
+ const sim=simulation();const reply=await sim.say("dryer vent cleaning");
+ assert.doesNotMatch(reply,/<Dial/);assert.match(reply,/175 dollars/);
+ const commercial=simulation();assert.match(await commercial.say("commercial cleaning quote for an office building"),/James Alston/);
+ const quiet=simulation();assert.doesNotMatch(await quiet.say("vendor","0.15"),/<Dial/);
+});
+
+test("street names do not trigger the vendor transfer matcher",async()=>{
+ const {vendorOfficeRequest}=await import("../lib/twilio-voice.ts");
+ for(const speech of ["123 Vendor Road","124 Dispatch Street","567 Office Park Drive","I want to clean my commercial office building"])assert.equal(vendorOfficeRequest(speech),false,speech);
 });
